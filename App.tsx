@@ -8,7 +8,7 @@ import { fetchTokenReport, TokenReport } from './src/coingecko';
 import { scoreToken, breakdownToken, isSolanaAddress } from './src/verdict.mjs';
 
 const SAMPLES = [
-  { label: 'USDC', tag: 'clean', addr: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', imageUrl: 'https://coin-images.coingecko.com/coins/images/6319/large/USDC.png' },
+  { label: 'USDC', tag: 'stablecoin', addr: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', imageUrl: 'https://coin-images.coingecko.com/coins/images/6319/large/USDC.png' },
   { label: 'BONK', tag: 'memecoin', addr: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', imageUrl: 'https://coin-images.coingecko.com/coins/images/28600/large/bonk.jpg' },
   { label: 'Random', tag: 'long-tail', addr: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', imageUrl: null },
 ];
@@ -33,6 +33,52 @@ function CoinLogo({ imageUrl, symbol, size = 40 }: { imageUrl?: string | null; s
   );
 }
 
+
+/** Reference palette: purple -> blue -> green on near-black. */
+const GRAD: [number, number, number][] = [[168, 85, 247], [59, 130, 246], [34, 230, 161]];
+function gradColor(f: number) {
+  const x = Math.max(0, Math.min(1, f)) * (GRAD.length - 1);
+  const i = Math.min(GRAD.length - 2, Math.floor(x));
+  const k = x - i;
+  const c = GRAD[i].map((v, j) => Math.round(v + (GRAD[i + 1][j] - v) * k));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+/** Horizontal purple-blue-green gradient built from clipped strips (no native dep). */
+function Gradient({ style, children, radius = 16 }: any) {
+  return (
+    <View style={[{ borderRadius: radius, overflow: 'hidden' }, style]}>
+      <View style={{ position: 'absolute', inset: 0, flexDirection: 'row' }}>
+        {Array.from({ length: 28 }).map((_, i) => (
+          <View key={i} style={{ flex: 1, backgroundColor: gradColor(i / 27) }} />
+        ))}
+      </View>
+      {children}
+    </View>
+  );
+}
+/** Per-character gradient text, matching the reference headline. */
+function GradientText({ text, style }: { text: string; style?: any }) {
+  return (
+    <Text style={style}>
+      {text.split('').map((ch, i) => (
+        <Text key={i} style={{ color: gradColor(text.length <= 1 ? 0 : i / (text.length - 1)) }}>{ch}</Text>
+      ))}
+    </Text>
+  );
+}
+/** Rounded-square gradient logo with black stacked lines. */
+function LogoMark() {
+  return (
+    <Gradient radius={16} style={s.logo}>
+      <View style={s.logoLines}>
+        <View style={[s.logoBar, { width: 24 }]} />
+        <View style={[s.logoBar, { width: 16, marginLeft: 8 }]} />
+        <View style={[s.logoBar, { width: 24 }]} />
+      </View>
+    </Gradient>
+  );
+}
+
 const fmtUsd = (n: number | null) =>
   n == null ? '—' : n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `$${(n / 1_000).toFixed(1)}k` : `$${n.toFixed(2)}`;
 const fmtPrice = (n: number | null) =>
@@ -41,7 +87,7 @@ const fmtPrice = (n: number | null) =>
 type Scored = { score: number; verdict: string; flags: string[] };
 const tone = (score: number) =>
   score >= 75
-    ? { main: '#2ee6a8', soft: 'rgba(46,230,168,0.14)', label: 'LOW RISK' }
+    ? { main: '#22e6a1', soft: 'rgba(34,230,161,0.14)', label: 'LOW RISK' }
     : score >= 45
       ? { main: '#ffb84d', soft: 'rgba(255,184,77,0.14)', label: 'CAUTION' }
       : { main: '#ff5c7a', soft: 'rgba(255,92,122,0.14)', label: 'HIGH RISK' };
@@ -87,7 +133,7 @@ function ScoreRing({ score, color }: { score: number; color: string }) {
                 left: 90 + Math.cos(a) * R - 2,
                 top: 90 + Math.sin(a) * R - 7,
                 transform: [{ rotate: `${(a * 180) / Math.PI + 90}deg` }],
-                backgroundColor: on ? color : 'rgba(255,255,255,0.08)',
+                backgroundColor: on ? gradColor(i / (TICKS - 1)) : 'rgba(255,255,255,0.08)',
                 opacity: on ? 0.45 + 0.55 * (i / Math.max(lit, 1)) : 1,
               },
             ]}
@@ -145,7 +191,7 @@ type InfoKey = 'price' | 'liquidity' | 'volume' | 'holders' | 'mint' | 'poolAge'
 type Info = { title: string; level: 'ok' | 'warn' | 'risk' | 'neutral'; status: string; means: string; rule: string };
 
 const LEVEL = {
-  ok: { main: '#2ee6a8', soft: 'rgba(46,230,168,0.14)', word: 'Looks OK' },
+  ok: { main: '#22e6a1', soft: 'rgba(34,230,161,0.14)', word: 'Looks OK' },
   warn: { main: '#ffb84d', soft: 'rgba(255,184,77,0.14)', word: 'Caution' },
   risk: { main: '#ff5c7a', soft: 'rgba(255,92,122,0.14)', word: 'Risky' },
   neutral: { main: '#8fd0ff', soft: 'rgba(143,208,255,0.14)', word: 'For this token' },
@@ -233,6 +279,59 @@ function infoFor(key: InfoKey, r: TokenReport): Info {
   }
 }
 
+
+/** Deterministic 24h price sample sparkline (labelled sample in UI). */
+function Sparkline({ seed, color }: { seed: string; color: string }) {
+  let h = 0;
+  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) % 9973;
+  const pts = Array.from({ length: 28 }, (_, i) => {
+    h = (h * 1103515245 + 12345) % 2147483648;
+    const wave = Math.sin(i / 4.2) * 14 + (h % 17) - 8 + i * 0.9;
+    return { x: 8 + i * 11.4, y: 62 - wave };
+  });
+  return (
+    <View style={s.sparkWrap}>
+      <View style={s.sparkHead}>
+        <Text style={s.tileLabel}>24H PRICE · SAMPLE</Text>
+        <Text style={[s.sparkUp, { color }]}>▲ sample</Text>
+      </View>
+      <View style={s.sparkBox}>
+        {pts.slice(1).map((pt, i) => {
+          const a = pts[i];
+          const dx = pt.x - a.x, dy = pt.y - a.y;
+          const len = Math.sqrt(dx * dx + dy * dy);
+          return (
+            <View key={i} style={{
+              position: 'absolute', left: a.x, top: a.y, width: len, height: 3, borderRadius: 2,
+              backgroundColor: color, opacity: 0.55 + (i / pts.length) * 0.45,
+              transform: [{ rotate: `${Math.atan2(dy, dx)}rad` }],
+              transformOrigin: 'left center',
+            } as any} />
+          );
+        })}
+        <View style={[s.sparkDot, { left: pts[pts.length - 1].x - 4, top: pts[pts.length - 1].y - 4, backgroundColor: color }]} />
+      </View>
+    </View>
+  );
+}
+
+/** What-we-found cards: green checks, amber warnings, red flags. */
+function findingsFor(r: TokenReport, flags: string[]) {
+  const out: { tone: 'ok' | 'warn' | 'risk'; title: string; body: string }[] = [];
+  if (!r.mintAuthority && !r.freezeAuthority)
+    out.push({ tone: 'ok', title: 'Mint authority revoked', body: 'Nobody can print new supply or freeze your tokens.' });
+  if ((r.liquidityUsd ?? 0) >= 100_000)
+    out.push({ tone: 'ok', title: 'Healthy liquidity', body: `${fmtUsd(r.liquidityUsd)} in the deepest pool — exits should not crater the price.` });
+  if ((r.top10HolderPct ?? 0) > 30)
+    out.push({ tone: 'warn', title: 'Concentrated holders', body: `Top 10 wallets hold ${r.top10HolderPct}% of supply.` });
+  if (/bonk|meme|doge|pepe|wif/i.test(`${r.name} ${r.symbol}`))
+    out.push({ tone: 'warn', title: 'Memecoin volatility', body: 'Memecoins can move 50%+ in a day on sentiment alone. Size accordingly.' });
+  for (const f of flags) out.push({ tone: 'risk', title: 'Red flag', body: f });
+  if (out.length === 0)
+    out.push({ tone: 'ok', title: 'No red flags found', body: 'Still, not financial advice.' });
+  return out;
+}
+
 /** Bottom sheet explainer: backdrop tap, Got it, Android back and web Esc close it. */
 function InfoSheet({ info, onClose }: { info: Info | null; onClose: () => void }) {
   const slide = useRef(new Animated.Value(0)).current;
@@ -270,8 +369,10 @@ function InfoSheet({ info, onClose }: { info: Info | null; onClose: () => void }
             <Text style={s.sheetText}>{info.means}</Text>
             <Text style={s.sheetLabel}>RULE OF THUMB</Text>
             <Text style={s.sheetText}>{info.rule}</Text>
-            <Spring style={s.gotIt} onPress={onClose}>
-              <Text style={s.ctaText}>Got it</Text>
+            <Spring onPress={onClose} wrapStyle={{ marginTop: 26 }}>
+              <Gradient radius={16} style={s.gotIt}>
+                <Text style={s.ctaText}>Got it</Text>
+              </Gradient>
             </Spring>
           </Pressable>
         </Animated.View>
@@ -287,6 +388,7 @@ export default function App() {
   const [report, setReport] = useState<TokenReport | null>(null);
   const [watchlist, setWatchlist] = useState<TokenReport[]>([]);
   const [infoKey, setInfoKey] = useState<InfoKey | null>(null);
+  const [tab, setTab] = useState<'check' | 'watchlist'>('check');
 
   async function check(a: string) {
     const target = a.trim();
@@ -306,63 +408,78 @@ export default function App() {
       {/* ambient glow orbs */}
       <View style={[s.orb, s.orbA]} />
       <View style={[s.orb, s.orbB]} />
+      <View style={[s.orb, s.orbC]} />
       <ScrollView contentContainerStyle={s.pad} showsVerticalScrollIndicator={false}>
         <StatusBar style="light" />
 
         <Rise>
           <View style={s.brandRow}>
-            <View style={s.logo}><Text style={s.logoMark}>◈</Text></View>
+            <LogoMark />
             <View>
               <Text style={s.title}>TailCheck</Text>
-              <Text style={s.tagline}>SOLANA · SEEKER</Text>
+              <Text style={s.tagline}>Made for Solana Seeker</Text>
             </View>
-            <View style={s.livePill}><View style={s.liveDot} /><Text style={s.liveText}>CoinGecko</Text></View>
+            <View style={s.livePill}><View style={s.liveDot} /><Text style={s.liveText}>Seeker</Text></View>
           </View>
-          <Text style={s.sub}>
-            Before you ape a long-tail token, check it in 5 seconds — plain-language safety score, no signature ever asked.
-          </Text>
+          <Text style={s.headline}>Is this token safe to buy?</Text>
+          <GradientText text="Know in 5 seconds." style={s.headline} />
         </Rise>
 
+        {tab === 'check' && (
         <Rise delay={80}>
-          <View style={s.glass}>
-            <Text style={s.label}>TOKEN ADDRESS</Text>
+          <View style={s.inputRow}>
             <TextInput
               style={s.input}
-              placeholder="Paste Solana token address…"
-              placeholderTextColor="#5d7268"
+              placeholder="Paste a Solana token address"
+              placeholderTextColor="#8b8b9e"
               value={addr}
               onChangeText={setAddr}
               autoCapitalize="none"
               autoCorrect={false}
             />
-            <Spring style={s.cta} onPress={() => check(addr)}>
-              <Text style={s.ctaText}>{busy ? 'Checking…' : 'Check token  →'}</Text>
+            <Spring onPress={() => check(addr)}>
+              <Gradient radius={16} style={s.checkBtn}>
+                <Text style={s.ctaText}>{busy ? '…' : 'Check'}</Text>
+              </Gradient>
             </Spring>
-            <View style={s.row}>
-              {SAMPLES.map((x) => (
-                <Spring key={x.addr} style={s.chip} onPress={() => { setAddr(x.addr); check(x.addr); }}>
-                  <View style={s.chipInner}>
-                    <CoinLogo imageUrl={x.imageUrl} symbol={x.label} size={20} />
-                    <Text style={s.chipText}>{x.label} <Text style={s.chipTag}>{x.tag}</Text></Text>
-                  </View>
-                </Spring>
-              ))}
-            </View>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
+            {SAMPLES.map((x) => (
+              <Spring key={x.addr} style={s.chip} onPress={() => { setAddr(x.addr); check(x.addr); }}>
+                <View style={s.chipInner}>
+                  <CoinLogo imageUrl={x.imageUrl} symbol={x.label} size={20} />
+                  <Text style={s.chipText}>{x.label} <Text style={s.chipTag}>{x.tag}</Text></Text>
+                </View>
+              </Spring>
+            ))}
+          </ScrollView>
+          <View style={s.readOnly}>
+            <Text style={s.lockIcon}>🔒</Text>
+            <Text style={s.readOnlyText}>
+              <Text style={s.readOnlyBold}>Read-only.</Text> TailCheck never asks for a signature, so your Seed Vault stays untouched.
+            </Text>
           </View>
         </Rise>
+        )}
 
-        {!!error && <Rise><Text style={s.error}>{error}</Text></Rise>}
-        {busy && <Skeleton />}
+        {tab === 'check' && !!error && <Rise><Text style={s.error}>{error}</Text></Rise>}
+        {tab === 'check' && busy && <Skeleton />}
 
-        {report && scored && t && (
+        {tab === 'check' && report && scored && t && (
           <Rise>
             <View style={s.card}>
               <View style={s.cardHead}>
                 <CoinLogo imageUrl={report.imageUrl} symbol={report.symbol} size={52} />
                 <View style={{ flex: 1 }}>
-                  <Text style={s.name}>{report.name}</Text>
-                  <Text style={s.addr}>{report.address.slice(0, 6)}…{report.address.slice(-6)}</Text>
+                  <Text style={s.name}>{report.name} <Text style={s.nameSym}>· {report.symbol}</Text></Text>
+                  <Pressable onPress={() => Share.share({ message: report.address })}>
+                    <Text style={s.addr}>{report.address.slice(0, 6)}…{report.address.slice(-6)}  ⧉</Text>
+                  </Pressable>
                 </View>
+                <Spring style={[s.starBtn, watching && s.actionOn]} onPress={() =>
+                  setWatchlist((w) => watching ? w.filter((x) => x.address !== report.address) : [report, ...w])}>
+                  <Text style={[s.starText, watching && { color: '#22e6a1' }]}>{watching ? '★' : '☆'}</Text>
+                </Spring>
                 <View style={[s.badge, { backgroundColor: t.soft, borderColor: t.main }]}>
                   <Text style={[s.badgeText, { color: t.main }]}>{t.label}</Text>
                 </View>
@@ -370,8 +487,12 @@ export default function App() {
               {report.demo && <Text style={s.demo}>Demo data — add a CoinGecko API key for live results</Text>}
 
               <ScoreRing score={scored.score} color={t.main} />
-              <Text style={[s.verdict, { color: t.main }]}>{scored.verdict}</Text>
+              <Text style={s.outOf}>out of 100</Text>
+              <Text style={[s.verdict, { color: t.main }]}>
+                {scored.score >= 75 ? 'Looks safe' : scored.verdict}
+              </Text>
               <Text style={s.sym}>${report.symbol} · {fmtPrice(report.priceUsd)}</Text>
+              <Sparkline seed={report.address} color={t.main} />
 
               <View style={s.grid}>
                 {([
@@ -393,34 +514,36 @@ export default function App() {
               <Text style={s.breakTitle}>Score breakdown <Text style={s.breakHint}>· tap a row</Text></Text>
               {breakdownToken(report).map((row: any) => {
                 const lv = LEVEL[row.status as 'ok' | 'warn' | 'risk'];
+                const barColor = row.status === 'ok' ? '#22e6a1' : row.status === 'warn' ? '#f59e0b' : '#ff5c7a';
                 return (
                   <Spring key={row.key} style={s.breakRow} onPress={() => setInfoKey(row.key as InfoKey)}>
-                    <View style={[s.dot, { backgroundColor: lv.main }]} />
                     <View style={{ flex: 1 }}>
-                      <Text style={s.breakLabel}>{row.label}</Text>
-                      <Text style={s.breakDetail}>{row.detail}</Text>
+                      <View style={s.breakTop}>
+                        <Text style={s.breakLabel}>{row.label}</Text>
+                        <Text style={[s.breakPoints, { color: barColor }]}>{row.factorScore}</Text>
+                      </View>
+                      <View style={s.barTrack}>
+                        <View style={[s.barFill, { width: `${row.factorScore}%`, backgroundColor: barColor }]} />
+                      </View>
+                      <Text style={s.breakDetail}>{row.detail}{row.points ? ` · −${row.points} pts` : ''}</Text>
                     </View>
-                    <Text style={[s.breakPoints, { color: row.points ? lv.main : '#7d968a' }]}>
-                      {row.points ? `−${row.points}` : '±0'}
-                    </Text>
                     <View style={s.infoIcon}><Text style={s.infoIconText}>i</Text></View>
                   </Spring>
                 );
               })}
 
-              {scored.flags.length === 0 ? (
-                <View style={[s.flagRow, { borderColor: 'rgba(46,230,168,0.35)' }]}>
-                  <Text style={[s.flagIcon, { color: '#2ee6a8' }]}>✓</Text>
-                  <Text style={s.flagText}>No red flags found. Still, not financial advice.</Text>
-                </View>
-              ) : (
-                scored.flags.map((f) => (
-                  <View key={f} style={s.flagRow}>
-                    <Text style={[s.flagIcon, { color: t.main }]}>!</Text>
-                    <Text style={s.flagText}>{f}</Text>
+              <Text style={s.breakTitle}>What we found</Text>
+              {findingsFor(report, scored.flags).map((f, i) => (
+                <View key={i} style={[s.flagRow, { borderColor: f.tone === 'ok' ? 'rgba(34,230,161,0.35)' : f.tone === 'warn' ? 'rgba(245,158,11,0.40)' : 'rgba(255,92,122,0.40)' }]}>
+                  <Text style={[s.flagIcon, { color: f.tone === 'ok' ? '#22e6a1' : f.tone === 'warn' ? '#f59e0b' : '#ff5c7a' }]}>
+                    {f.tone === 'ok' ? '✓' : '⚠'}
+                  </Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.findTitle}>{f.title}</Text>
+                    <Text style={s.flagText}>{f.body}</Text>
                   </View>
-                ))
-              )}
+                </View>
+              ))}
 
               <View style={s.row}>
                 <Spring
@@ -448,14 +571,20 @@ export default function App() {
           </Rise>
         )}
 
-        {watchlist.length > 0 && (
+        {(tab === 'watchlist' || watchlist.length > 0) && (
           <Rise delay={60}>
             <Text style={s.section}>Watchlist</Text>
+            {watchlist.length === 0 && (
+              <View style={s.readOnly}>
+                <Text style={s.lockIcon}>☆</Text>
+                <Text style={s.readOnlyText}>Nothing here yet. Check a token and tap Watch to pin its verdict here.</Text>
+              </View>
+            )}
             {watchlist.map((w) => {
               const ws: Scored = scoreToken(w);
               const wt = tone(ws.score);
               return (
-                <Spring key={w.address} style={s.watchCard} onPress={() => check(w.address)}>
+                <Spring key={w.address} style={s.watchCard} onPress={() => { setTab('check'); check(w.address); }}>
                   <CoinLogo imageUrl={w.imageUrl} symbol={w.symbol} size={46} />
                   <View style={[s.watchScore, { backgroundColor: wt.soft }]}>
                     <Text style={[s.watchScoreText, { color: wt.main }]}>{ws.score}</Text>
@@ -473,6 +602,22 @@ export default function App() {
 
         <Text style={s.foot}>Data by CoinGecko · Solana mainnet · Not financial advice</Text>
       </ScrollView>
+      <View style={s.bottomNav}>
+        <Spring wrapStyle={{ flex: 1 }} onPress={() => setTab('check')}>
+          {tab === 'check' ? (
+            <Gradient radius={999} style={s.navActive}><Text style={s.navActiveText}>🛡  Check</Text></Gradient>
+          ) : (
+            <View style={s.navItem}><Text style={s.navText}>🛡  Check</Text></View>
+          )}
+        </Spring>
+        <Spring wrapStyle={{ flex: 1 }} onPress={() => setTab('watchlist')}>
+          {tab === 'watchlist' ? (
+            <Gradient radius={999} style={s.navActive}><Text style={s.navActiveText}>☆  Watchlist</Text></Gradient>
+          ) : (
+            <View style={s.navItem}><Text style={s.navText}>☆  Watchlist</Text></View>
+          )}
+        </Spring>
+      </View>
       <InfoSheet
         info={infoKey && report ? infoFor(infoKey, report) : null}
         onClose={() => setInfoKey(null)}
@@ -482,102 +627,143 @@ export default function App() {
 }
 
 const glass = {
-  backgroundColor: 'rgba(255,255,255,0.045)',
+  backgroundColor: 'rgba(19,19,34,0.78)',
   borderWidth: 1,
-  borderColor: 'rgba(255,255,255,0.09)',
+  borderColor: 'rgba(167,139,250,0.20)',
   borderRadius: 24,
 } as const;
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#050b09' },
+  root: { flex: 1, backgroundColor: '#030309' },
   orb: { position: 'absolute', borderRadius: 999 },
-  orbA: { width: 340, height: 340, top: -140, right: -110, backgroundColor: 'rgba(46,230,168,0.13)' },
-  orbB: { width: 280, height: 280, top: 380, left: -150, backgroundColor: 'rgba(20,120,255,0.10)' },
-  pad: { padding: 22, paddingTop: 60, paddingBottom: 40 },
+  orbA: { width: 360, height: 520, top: -80, left: -190, backgroundColor: 'rgba(124,58,237,0.30)' },
+  orbB: { width: 360, height: 520, top: -60, right: -190, backgroundColor: 'rgba(16,185,129,0.24)' },
+  orbC: { width: 300, height: 300, top: 260, alignSelf: 'center', backgroundColor: 'rgba(59,130,246,0.10)' },
+  pad: { padding: 22, paddingTop: 56, paddingBottom: 130 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   logo: {
-    width: 48, height: 48, borderRadius: 15, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#2ee6a8', shadowColor: '#2ee6a8', shadowOpacity: 0.55, shadowRadius: 16, elevation: 8,
+    width: 56, height: 56, alignItems: 'center', justifyContent: 'center',
+    shadowColor: '#7c3aed', shadowOpacity: 0.55, shadowRadius: 18, elevation: 8,
   },
-  logoMark: { color: '#04120a', fontSize: 24, fontWeight: '900' },
-  title: { color: '#f2fff8', fontSize: 30, fontWeight: '900', letterSpacing: -0.5 },
-  tagline: { color: '#7d968a', fontSize: 10, fontWeight: '700', letterSpacing: 2.4, marginTop: 1 },
+  logoLines: { gap: 5 },
+  logoBar: { height: 5, borderRadius: 3, backgroundColor: '#05050c' },
+  title: { color: '#ffffff', fontSize: 29, fontWeight: '900', letterSpacing: -0.5 },
+  tagline: { color: '#9a9aad', fontSize: 13, fontWeight: '500', marginTop: 2 },
+  headline: { color: '#ffffff', fontSize: 33, lineHeight: 41, fontWeight: '900', letterSpacing: -1, marginTop: 34 },
+  inputRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 34,
+    backgroundColor: 'rgba(17,17,30,0.92)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.22)',
+    borderRadius: 24, padding: 8, paddingLeft: 18,
+  },
+  checkBtn: { paddingHorizontal: 28, paddingVertical: 17, alignItems: 'center', justifyContent: 'center' },
+  chipRow: { flexDirection: 'row', gap: 10, marginTop: 16, paddingRight: 8 },
+  readOnly: {
+    flexDirection: 'row', gap: 13, alignItems: 'flex-start', marginTop: 20,
+    backgroundColor: 'rgba(76,29,149,0.28)', borderWidth: 1, borderColor: 'rgba(52,211,153,0.35)',
+    borderRadius: 22, padding: 18,
+  },
+  lockIcon: { fontSize: 19, marginTop: 1 },
+  readOnlyText: { color: '#c9c9d6', fontSize: 15, lineHeight: 22, flex: 1 },
+  readOnlyBold: { color: '#ffffff', fontWeight: '800' },
+  bottomNav: {
+    position: 'absolute', left: 28, right: 28, bottom: 26, flexDirection: 'row', gap: 6,
+    backgroundColor: 'rgba(16,16,28,0.96)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.25)',
+    borderRadius: 999, padding: 6,
+    shadowColor: '#000000', shadowOpacity: 0.6, shadowRadius: 24, elevation: 12,
+  },
+  navActive: { paddingVertical: 15, alignItems: 'center', justifyContent: 'center' },
+  navActiveText: { color: '#05050c', fontSize: 16, fontWeight: '900' },
+  navItem: { paddingVertical: 15, alignItems: 'center', justifyContent: 'center' },
+  navText: { color: '#9a9aad', fontSize: 16, fontWeight: '700' },
   livePill: {
     marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999,
-    backgroundColor: 'rgba(46,230,168,0.10)', borderWidth: 1, borderColor: 'rgba(46,230,168,0.30)',
+    borderRadius: 999,
+    backgroundColor: 'rgba(17,17,30,0.92)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.25)',
+    paddingHorizontal: 14, paddingVertical: 9,
   },
-  liveDot: { width: 7, height: 7, borderRadius: 99, backgroundColor: '#2ee6a8' },
-  liveText: { color: '#a9f5d8', fontSize: 11, fontWeight: '700' },
-  sub: { color: '#93aa9e', fontSize: 15, lineHeight: 22, marginTop: 16, marginBottom: 20 },
+  liveDot: { width: 9, height: 9, borderRadius: 99, backgroundColor: '#22e6a1' },
+  liveText: { color: '#d6d6e2', fontSize: 13, fontWeight: '600' },
+  sub: { color: '#a7a7b8', fontSize: 15, lineHeight: 22, marginTop: 16, marginBottom: 20 },
   glass: { ...glass, padding: 18 },
-  label: { color: '#7d968a', fontSize: 10, fontWeight: '800', letterSpacing: 2.2, marginBottom: 10 },
-  input: {
-    backgroundColor: 'rgba(0,0,0,0.35)', color: '#f2fff8', borderRadius: 16,
-    paddingHorizontal: 16, paddingVertical: 15, fontSize: 15,
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)',
-  },
+  label: { color: '#9a9aad', fontSize: 10, fontWeight: '800', letterSpacing: 2.2, marginBottom: 10 },
+  input: { flex: 1, color: '#ffffff', paddingVertical: 12, fontSize: 16 },
   cta: {
-    backgroundColor: '#2ee6a8', borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 12,
-    shadowColor: '#2ee6a8', shadowOpacity: 0.45, shadowRadius: 18, elevation: 8,
+    backgroundColor: '#22e6a1', borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 12,
+    shadowColor: '#22e6a1', shadowOpacity: 0.45, shadowRadius: 18, elevation: 8,
   },
-  ctaText: { color: '#04120a', fontWeight: '900', fontSize: 16, letterSpacing: 0.2 },
+  ctaText: { color: '#05050c', fontWeight: '900', fontSize: 16, letterSpacing: 0.2 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
   chip: {
-    borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8,
-    backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)',
+    borderRadius: 999, paddingHorizontal: 16, paddingVertical: 12,
+    backgroundColor: 'rgba(17,17,30,0.92)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.28)',
   },
   chipInner: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   avatar: {
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(46,230,168,0.16)', borderWidth: 1, borderColor: 'rgba(46,230,168,0.35)',
+    backgroundColor: 'rgba(124,58,237,0.22)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.45)',
   },
-  avatarText: { color: '#a9f5d8', fontWeight: '900' },
-  chipText: { color: '#dff5ea', fontSize: 13, fontWeight: '700' },
-  chipTag: { color: '#7d968a', fontWeight: '500' },
+  avatarText: { color: '#c4b5fd', fontWeight: '900' },
+  chipText: { color: '#ffffff', fontSize: 14, fontWeight: '800' },
+  chipTag: { color: '#9a9aad', fontWeight: '500', fontSize: 14 },
   error: { color: '#ff5c7a', marginTop: 16, fontSize: 14 },
   card: { ...glass, padding: 20, marginTop: 20 },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  name: { color: '#f2fff8', fontSize: 24, fontWeight: '900', letterSpacing: -0.4 },
-  addr: { color: '#7d968a', fontSize: 12, marginTop: 3 },
+  name: { color: '#ffffff', fontSize: 24, fontWeight: '900', letterSpacing: -0.4 },
+  nameSym: { color: '#9a9aad', fontSize: 18, fontWeight: '700' },
+  starBtn: {
+    width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(17,17,30,0.92)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.30)',
+  },
+  starText: { color: '#d6d6e2', fontSize: 20 },
+  outOf: { color: '#9a9aad', textAlign: 'center', fontSize: 13, marginTop: 12 },
+  sparkWrap: { marginTop: 18, borderRadius: 16, padding: 14, backgroundColor: 'rgba(10,10,22,0.72)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.18)' },
+  sparkHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  sparkUp: { fontSize: 12, fontWeight: '800' },
+  sparkBox: { height: 84, marginTop: 6 },
+  sparkDot: { position: 'absolute', width: 9, height: 9, borderRadius: 99 },
+  breakTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  barTrack: { height: 8, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.08)', marginTop: 9, overflow: 'hidden' },
+  barFill: { height: '100%', borderRadius: 99 },
+  findTitle: { color: '#ffffff', fontSize: 15, fontWeight: '800', marginBottom: 3 },
+  addr: { color: '#9a9aad', fontSize: 12, marginTop: 3 },
   badge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 },
   badgeText: { fontSize: 10, fontWeight: '900', letterSpacing: 1.6 },
   demo: { color: '#ffb84d', marginTop: 8, fontSize: 12 },
-  ringWrap: { width: 180, height: 180, alignSelf: 'center', marginTop: 14 },
+  ringWrap: { width: 180, height: 180, alignSelf: 'center', marginTop: 18, transform: [{ scale: 1.12 }] },
   tick: { position: 'absolute', width: 4, height: 14, borderRadius: 99 },
   ringCenter: { position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', flexDirection: 'row' },
   ringScore: { fontSize: 56, fontWeight: '900', letterSpacing: -2 },
-  ringOf: { color: '#7d968a', fontSize: 15, fontWeight: '700', marginLeft: 4, marginTop: 22 },
+  ringOf: { color: '#9a9aad', fontSize: 15, fontWeight: '700', marginLeft: 4, marginTop: 22 },
   verdict: { textAlign: 'center', fontSize: 20, fontWeight: '900', marginTop: 2 },
-  sym: { color: '#93aa9e', textAlign: 'center', fontSize: 13, marginTop: 4 },
+  sym: { color: '#a7a7b8', textAlign: 'center', fontSize: 13, marginTop: 4 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 18 },
   tileWrap: { width: '47.5%' },
   tile: {
     width: '100%', borderRadius: 16, padding: 14,
-    backgroundColor: 'rgba(0,0,0,0.28)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'rgba(10,10,22,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)',
   },
   tileHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  tileLabel: { color: '#7d968a', fontSize: 10, fontWeight: '800', letterSpacing: 1.6, textTransform: 'uppercase', flex: 1 },
-  tileValue: { color: '#f2fff8', fontSize: 19, fontWeight: '800', marginTop: 5 },
+  tileLabel: { color: '#9a9aad', fontSize: 10, fontWeight: '800', letterSpacing: 1.6, textTransform: 'uppercase', flex: 1 },
+  tileValue: { color: '#ffffff', fontSize: 19, fontWeight: '800', marginTop: 5 },
   infoIcon: {
     width: 18, height: 18, borderRadius: 99, alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: 'rgba(169,245,216,0.45)', backgroundColor: 'rgba(46,230,168,0.10)',
+    borderWidth: 1, borderColor: 'rgba(196,181,253,0.55)', backgroundColor: 'rgba(124,58,237,0.18)',
   },
-  infoIconText: { color: '#a9f5d8', fontSize: 11, fontWeight: '900', fontStyle: 'italic', lineHeight: 13 },
-  breakTitle: { color: '#f2fff8', fontSize: 15, fontWeight: '900', marginTop: 20, marginBottom: 10 },
-  breakHint: { color: '#7d968a', fontSize: 12, fontWeight: '600' },
+  infoIconText: { color: '#c4b5fd', fontSize: 11, fontWeight: '900', fontStyle: 'italic', lineHeight: 13 },
+  breakTitle: { color: '#ffffff', fontSize: 15, fontWeight: '900', marginTop: 20, marginBottom: 10 },
+  breakHint: { color: '#9a9aad', fontSize: 12, fontWeight: '600' },
   breakRow: {
     flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 8,
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', borderRadius: 14, padding: 13,
-    backgroundColor: 'rgba(0,0,0,0.22)',
+    backgroundColor: 'rgba(10,10,22,0.66)',
   },
   dot: { width: 9, height: 9, borderRadius: 99 },
-  breakLabel: { color: '#f2fff8', fontSize: 14, fontWeight: '800' },
-  breakDetail: { color: '#93aa9e', fontSize: 12, marginTop: 2 },
+  breakLabel: { color: '#ffffff', fontSize: 14, fontWeight: '800' },
+  breakDetail: { color: '#a7a7b8', fontSize: 12, marginTop: 2 },
   breakPoints: { fontSize: 15, fontWeight: '900' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(2,8,6,0.72)', justifyContent: 'flex-end' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(3,3,12,0.78)', justifyContent: 'flex-end' },
   sheet: {
-    backgroundColor: '#0a1712', borderTopLeftRadius: 28, borderTopRightRadius: 28,
+    backgroundColor: '#0d0d1a', borderTopLeftRadius: 28, borderTopRightRadius: 28,
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', padding: 24, paddingBottom: 34,
   },
   grabber: {
@@ -585,35 +771,32 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.22)',
   },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  sheetTitle: { color: '#f2fff8', fontSize: 24, fontWeight: '900', letterSpacing: -0.4 },
-  sheetLabel: { color: '#7d968a', fontSize: 10, fontWeight: '800', letterSpacing: 2.2, marginTop: 20, marginBottom: 7 },
-  sheetText: { color: '#d7e8de', fontSize: 15, lineHeight: 22 },
-  gotIt: {
-    backgroundColor: '#2ee6a8', borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 26,
-    shadowColor: '#2ee6a8', shadowOpacity: 0.45, shadowRadius: 18, elevation: 8,
-  },
+  sheetTitle: { color: '#ffffff', fontSize: 24, fontWeight: '900', letterSpacing: -0.4 },
+  sheetLabel: { color: '#9a9aad', fontSize: 10, fontWeight: '800', letterSpacing: 2.2, marginTop: 20, marginBottom: 7 },
+  sheetText: { color: '#e8e8f2', fontSize: 15, lineHeight: 22 },
+  gotIt: { paddingVertical: 16, alignItems: 'center', justifyContent: 'center' },
   flagRow: {
     flexDirection: 'row', gap: 11, alignItems: 'flex-start', marginTop: 10,
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)', borderRadius: 14, padding: 13,
-    backgroundColor: 'rgba(0,0,0,0.22)',
+    borderWidth: 1, borderColor: 'rgba(167,139,250,0.20)', borderRadius: 14, padding: 13,
+    backgroundColor: 'rgba(10,10,22,0.66)',
   },
   flagIcon: { fontSize: 14, fontWeight: '900', marginTop: 1 },
-  flagText: { color: '#d7e8de', fontSize: 14, lineHeight: 20, flex: 1 },
+  flagText: { color: '#e8e8f2', fontSize: 14, lineHeight: 20, flex: 1 },
   action: {
     flex: 1, alignItems: 'center', borderRadius: 14, paddingVertical: 13,
     backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)',
   },
-  actionOn: { backgroundColor: 'rgba(46,230,168,0.14)', borderColor: 'rgba(46,230,168,0.45)' },
-  actionText: { color: '#eafff4', fontWeight: '800', fontSize: 14 },
-  section: { color: '#f2fff8', fontSize: 17, fontWeight: '900', marginTop: 26, marginBottom: 12 },
+  actionOn: { backgroundColor: 'rgba(124,58,237,0.22)', borderColor: 'rgba(167,139,250,0.55)' },
+  actionText: { color: '#ffffff', fontWeight: '800', fontSize: 14 },
+  section: { color: '#ffffff', fontSize: 17, fontWeight: '900', marginTop: 26, marginBottom: 12 },
   watchCard: {
     ...glass, borderRadius: 18, padding: 14, marginBottom: 10,
     flexDirection: 'row', alignItems: 'center', gap: 13,
   },
   watchScore: { width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   watchScoreText: { fontSize: 16, fontWeight: '900' },
-  watchName: { color: '#f2fff8', fontSize: 15, fontWeight: '800' },
-  chev: { color: '#7d968a', fontSize: 24 },
+  watchName: { color: '#ffffff', fontSize: 15, fontWeight: '800' },
+  chev: { color: '#9a9aad', fontSize: 24 },
   skel: { height: 18, borderRadius: 9, backgroundColor: 'rgba(255,255,255,0.10)' },
-  foot: { color: '#5d7268', textAlign: 'center', marginTop: 30, fontSize: 12 },
+  foot: { color: '#8b8b9e', textAlign: 'center', marginTop: 30, fontSize: 13 },
 });
