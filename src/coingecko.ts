@@ -9,18 +9,18 @@ export type TokenReport = {
   liquidityUsd: number | null; volume24hUsd: number | null;
   mintAuthority: boolean; freezeAuthority: boolean;
   top10HolderPct: number | null; poolAgeHours: number | null;
-  honeypot: boolean; demo: boolean;
+  honeypot: boolean; demo: boolean; imageUrl: string | null;
 };
 
 const DEMO: Record<string, Partial<TokenReport>> = {
-  EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { name: 'USD Coin', symbol: 'USDC', priceUsd: 1.0, liquidityUsd: 48_000_000, volume24hUsd: 900_000_000, top10HolderPct: 18, poolAgeHours: 20000 },
-  DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263: { name: 'Bonk', symbol: 'BONK', priceUsd: 0.000012, liquidityUsd: 6_500_000, volume24hUsd: 42_000_000, top10HolderPct: 24, poolAgeHours: 9000 },
+  EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v: { name: 'USD Coin', symbol: 'USDC', priceUsd: 1.0, liquidityUsd: 48_000_000, volume24hUsd: 900_000_000, top10HolderPct: 18, poolAgeHours: 20000, imageUrl: 'https://coin-images.coingecko.com/coins/images/6319/large/USDC.png' },
+  DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263: { name: 'Bonk', symbol: 'BONK', priceUsd: 0.000012, liquidityUsd: 6_500_000, volume24hUsd: 42_000_000, top10HolderPct: 24, poolAgeHours: 9000, imageUrl: 'https://coin-images.coingecko.com/coins/images/28600/large/bonk.jpg' },
 };
 
 export async function fetchTokenReport(address: string): Promise<TokenReport> {
   if (!KEY) {
     const d = DEMO[address] ?? { name: 'Unknown long-tail token', symbol: '???', priceUsd: 0.00042, liquidityUsd: 8_400, volume24hUsd: 61_000, mintAuthority: true, top10HolderPct: 57, poolAgeHours: 3 };
-    return { address, name: d.name!, symbol: d.symbol!, priceUsd: d.priceUsd ?? null, liquidityUsd: d.liquidityUsd ?? null, volume24hUsd: d.volume24hUsd ?? null, mintAuthority: !!d.mintAuthority, freezeAuthority: !!d.freezeAuthority, top10HolderPct: d.top10HolderPct ?? null, poolAgeHours: d.poolAgeHours ?? null, honeypot: false, demo: true };
+    return { address, name: d.name!, symbol: d.symbol!, priceUsd: d.priceUsd ?? null, liquidityUsd: d.liquidityUsd ?? null, volume24hUsd: d.volume24hUsd ?? null, mintAuthority: !!d.mintAuthority, freezeAuthority: !!d.freezeAuthority, top10HolderPct: d.top10HolderPct ?? null, poolAgeHours: d.poolAgeHours ?? null, honeypot: false, demo: true, imageUrl: d.imageUrl ?? null };
   }
   const headers = { 'x-cg-pro-api-key': KEY, accept: 'application/json' };
   const [infoRes, poolsRes] = await Promise.all([
@@ -47,5 +47,6 @@ export async function fetchTokenReport(address: string): Promise<TokenReport> {
     top10HolderPct: top10 ? Number(top10) : null,
     poolAgeHours: Number.isNaN(created) ? null : (Date.now() - created) / 3_600_000,
     honeypot: yes(info.is_honeypot), demo: false,
+    imageUrl: typeof info.image_url === 'string' && info.image_url ? info.image_url : null,
   };
 }
