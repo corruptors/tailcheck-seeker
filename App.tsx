@@ -3,6 +3,8 @@ import {
   Animated, Easing, Image, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { useFonts } from 'expo-font';
+import Svg, { Circle, Defs, Line, LinearGradient as SvgGradient, Path, Stop, Text as SvgText } from 'react-native-svg';
 import { fetchTokenReport, TokenReport } from './src/coingecko';
 // @ts-ignore plain-JS scoring module, unit-tested with node --test
 import { scoreToken, breakdownToken, isSolanaAddress } from './src/verdict.mjs';
@@ -13,6 +15,15 @@ const SAMPLES = [
   { label: 'Random', tag: 'long-tail', addr: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', imageUrl: null },
 ];
 
+/** Bundled Bricolage Grotesque — exact font from the Claude TailCheck artifact. */
+const F = {
+  regular: 'BricolageGrotesque-Regular',
+  medium: 'BricolageGrotesque-Medium',
+  semibold: 'BricolageGrotesque-SemiBold',
+  bold: 'BricolageGrotesque-Bold',
+  extra: 'BricolageGrotesque-ExtraBold',
+} as const;
+
 /** Real CoinGecko coin logo, falling back to an initial avatar. */
 function CoinLogo({ imageUrl, symbol, size = 40 }: { imageUrl?: string | null; symbol: string; size?: number }) {
   const [failed, setFailed] = useState(false);
@@ -21,7 +32,7 @@ function CoinLogo({ imageUrl, symbol, size = 40 }: { imageUrl?: string | null; s
       <Image
         source={{ uri: imageUrl }}
         onError={() => setFailed(true)}
-        style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: 'rgba(255,255,255,0.08)' }}
+        style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: '#262237' }}
         accessibilityLabel={`${symbol} logo`}
       />
     );
@@ -35,7 +46,7 @@ function CoinLogo({ imageUrl, symbol, size = 40 }: { imageUrl?: string | null; s
 
 
 /** Reference palette: purple -> blue -> green on near-black. */
-const GRAD: [number, number, number][] = [[168, 85, 247], [59, 130, 246], [34, 230, 161]];
+const GRAD: [number, number, number][] = [[153, 69, 255], [20, 241, 149]]; // #9945FF -> #14F195
 function gradColor(f: number) {
   const x = Math.max(0, Math.min(1, f)) * (GRAD.length - 1);
   const i = Math.min(GRAD.length - 2, Math.floor(x));
@@ -71,9 +82,9 @@ function LogoMark() {
   return (
     <Gradient radius={16} style={s.logo}>
       <View style={s.logoLines}>
-        <View style={[s.logoBar, { width: 24 }]} />
-        <View style={[s.logoBar, { width: 16, marginLeft: 8 }]} />
-        <View style={[s.logoBar, { width: 24 }]} />
+        <View style={[s.logoBar, { width: 20 }]} />
+        <View style={[s.logoBar, { width: 14, marginLeft: 6 }]} />
+        <View style={[s.logoBar, { width: 20 }]} />
       </View>
     </Gradient>
   );
@@ -87,83 +98,86 @@ const fmtPrice = (n: number | null) =>
 type Scored = { score: number; verdict: string; flags: string[] };
 const tone = (score: number) =>
   score >= 75
-    ? { main: '#22e6a1', soft: 'rgba(34,230,161,0.14)', label: 'LOW RISK' }
+    ? { main: '#14F195', soft: 'rgba(20,241,149,0.16)', label: 'LOW RISK' }
     : score >= 45
-      ? { main: '#ffb84d', soft: 'rgba(255,184,77,0.14)', label: 'CAUTION' }
-      : { main: '#ff5c7a', soft: 'rgba(255,92,122,0.14)', label: 'HIGH RISK' };
+      ? { main: '#FFC24B', soft: 'rgba(255,194,75,0.14)', label: 'CAUTION' }
+      : { main: '#FF5C7A', soft: 'rgba(255,92,122,0.14)', label: 'HIGH RISK' };
 
 /** Pressable with spring scale feedback — every tap feels alive. */
 function Spring({ children, style, onPress, wrapStyle }: any) {
   const scale = useRef(new Animated.Value(1)).current;
   const to = (v: number) =>
-    Animated.spring(scale, { toValue: v, useNativeDriver: true, speed: 40, bounciness: 6 }).start();
+    Animated.timing(scale, { toValue: v, duration: 250, easing: Easing.bezier(0.3, 1.6, 0.5, 1), useNativeDriver: true }).start();
   return (
-    <Pressable style={wrapStyle} onPress={onPress} onPressIn={() => to(0.96)} onPressOut={() => to(1)}>
+    <Pressable style={wrapStyle} onPress={onPress} onPressIn={() => to(0.95)} onPressOut={() => to(1)}>
       <Animated.View style={[style, { transform: [{ scale }] }]}>{children}</Animated.View>
     </Pressable>
   );
 }
 
-/** Smooth thick gradient arc ring, count-up in the middle. */
+/** Exact Claude gauge: 236px, dashed track, gradient arc score->#9945FF, glow. */
 function ScoreRing({ score, color }: { score: number; color: string }) {
   const anim = useRef(new Animated.Value(0)).current;
   const [shown, setShown] = useState(0);
   useEffect(() => {
     anim.setValue(0);
-    const id = anim.addListener(({ value }) => setShown(Math.round(value)));
+    const id = anim.addListener(({ value }) => setShown(value));
     Animated.timing(anim, {
-      toValue: score, duration: 1100, easing: Easing.out(Easing.cubic), useNativeDriver: false,
+      toValue: score, duration: 1200, easing: Easing.bezier(0.2, 0.8, 0.2, 1), useNativeDriver: false,
     }).start();
     return () => anim.removeListener(id);
   }, [score]);
-
-  const DOTS = 160, R = 82, D = 15;
-  const lit = Math.round((shown / 100) * DOTS);
+  const C = 2 * Math.PI * 100;
+  const off = C * (1 - Math.max(0, Math.min(100, shown)) / 100);
   return (
     <View style={s.ringWrap}>
-      {Array.from({ length: DOTS }).map((_, i) => {
-        const a = (i / DOTS) * Math.PI * 2 - Math.PI / 2;
-        const on = i < lit;
-        return (
-          <View
-            key={i}
-            style={{
-              position: 'absolute',
-              width: D, height: D, borderRadius: D / 2,
-              left: 100 + Math.cos(a) * R - D / 2,
-              top: 100 + Math.sin(a) * R - D / 2,
-              backgroundColor: on ? gradColor(lit <= 1 ? 0 : i / (lit - 1)) : 'rgba(255,255,255,0.07)',
-            }}
-          />
-        );
-      })}
+      <Svg width={236} height={236} viewBox="0 0 240 240" style={{ transform: [{ rotate: '-90deg' }] }}>
+        <Defs>
+          <SvgGradient id="rg" x1="0" y1="0" x2="1" y2="1">
+            <Stop offset="0" stopColor={color} />
+            <Stop offset="1" stopColor="#9945FF" />
+          </SvgGradient>
+        </Defs>
+        <Circle cx={120} cy={120} r={113} fill="none" stroke="#262237" strokeWidth={2} strokeDasharray="2.1 8.5" />
+        <Circle cx={120} cy={120} r={100} fill="none" stroke="#262237" strokeWidth={14} strokeDasharray="3.46 7.54" />
+        <Circle cx={120} cy={120} r={100} fill="none" stroke={color} strokeWidth={22} strokeLinecap="round"
+          strokeDasharray={`${C} ${C}`} strokeDashoffset={off} opacity={0.16} />
+        <Circle cx={120} cy={120} r={100} fill="none" stroke="url(#rg)" strokeWidth={14} strokeLinecap="round"
+          strokeDasharray={`${C} ${C}`} strokeDashoffset={off} />
+      </Svg>
       <View style={s.ringCenter}>
-        <Text style={[s.ringScore, { color }]}>{shown}</Text>
+        <Text style={[s.ringScore, { color }]}>{Math.round(shown)}</Text>
         <Text style={s.ringOf}>out of 100</Text>
       </View>
     </View>
   );
 }
 
-/** Gradient progress bar: purple -> blue -> green, or purple -> orange when warning. */
-function GradientBar({ pct, warn }: { pct: number; warn?: boolean }) {
-  const stops: [number, number, number][] = warn
-    ? [[168, 85, 247], [245, 158, 11]]
-    : GRAD;
+/** Claude breakdown bar: #9945FF -> status colour, grows with stagger. */
+function GradientBar({ pct, color, index = 0 }: { pct: number; color: string; index?: number }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(v, {
+      toValue: 1, duration: 1000, delay: 450 + index * 100,
+      easing: Easing.bezier(0.2, 0.8, 0.2, 1), useNativeDriver: false,
+    }).start();
+  }, []);
+  const stops: [number, number, number][] = [[153, 69, 255],
+    color === '#14F195' ? [20, 241, 149] : color === '#FFC24B' ? [255, 194, 75] : [255, 92, 122]];
   const col = (f: number) => {
-    const x = Math.max(0, Math.min(1, f)) * (stops.length - 1);
-    const i = Math.min(stops.length - 2, Math.floor(x));
-    const k = x - i;
-    const c = stops[i].map((v, j) => Math.round(v + (stops[i + 1][j] - v) * k));
+    const c = stops[0].map((s0, j) => Math.round(s0 + (stops[1][j] - s0) * f));
     return `rgb(${c[0]},${c[1]},${c[2]})`;
   };
   return (
     <View style={s.barTrack}>
-      <View style={{ width: `${Math.max(2, Math.min(100, pct))}%`, height: '100%', borderRadius: 99, overflow: 'hidden', flexDirection: 'row' }}>
+      <Animated.View style={{
+        width: v.interpolate({ inputRange: [0, 1], outputRange: ['0%', `${Math.max(2, Math.min(100, pct))}%`] }),
+        height: '100%', borderRadius: 9, overflow: 'hidden', flexDirection: 'row',
+      }}>
         {Array.from({ length: 24 }).map((_, i) => (
           <View key={i} style={{ flex: 1, backgroundColor: col(i / 23) }} />
         ))}
-      </View>
+      </Animated.View>
     </View>
   );
 }
@@ -173,36 +187,55 @@ function Rise({ children, delay = 0, style }: any) {
   const v = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.timing(v, {
-      toValue: 1, duration: 550, delay, easing: Easing.out(Easing.cubic), useNativeDriver: true,
+      toValue: 1, duration: 700, delay, easing: Easing.bezier(0.2, 0.8, 0.2, 1), useNativeDriver: true,
     }).start();
   }, []);
   return (
     <Animated.View
-      style={[style, { opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) }] }]}
+      style={[style, {
+        opacity: v.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 1, 1] }),
+        transform: [
+          { translateY: v.interpolate({ inputRange: [0, 1], outputRange: [22, 0] }) },
+          { scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] }) },
+        ],
+      }]}
     >
       {children}
     </Animated.View>
   );
 }
 
+/** Claude radar scan: ping rings + gradient core + progress bar. */
 function Skeleton() {
-  const v = useRef(new Animated.Value(0.35)).current;
+  const rings = [useRef(new Animated.Value(0)).current, useRef(new Animated.Value(0)).current, useRef(new Animated.Value(0)).current];
+  const bar = useRef(new Animated.Value(0)).current;
   useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(v, { toValue: 0.8, duration: 650, useNativeDriver: true }),
-        Animated.timing(v, { toValue: 0.35, duration: 650, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
+    const loops = rings.map((v, i) => Animated.loop(Animated.sequence([
+      Animated.delay(i * 600),
+      Animated.timing(v, { toValue: 1, duration: 1800, easing: Easing.out(Easing.ease), useNativeDriver: true }),
+      Animated.timing(v, { toValue: 0, duration: 0, useNativeDriver: true }),
+    ])));
+    loops.forEach((l) => l.start());
+    Animated.timing(bar, { toValue: 1, duration: 1450, easing: Easing.out(Easing.ease), useNativeDriver: false }).start();
+    return () => loops.forEach((l) => l.stop());
   }, []);
   return (
-    <View style={s.card}>
-      <Animated.View style={[s.skel, { width: '55%', opacity: v }]} />
-      <Animated.View style={[s.skel, { width: '35%', height: 44, marginTop: 16, opacity: v }]} />
-      <Animated.View style={[s.skel, { width: '85%', marginTop: 16, opacity: v }]} />
-      <Animated.View style={[s.skel, { width: '70%', marginTop: 10, opacity: v }]} />
+    <View style={s.scanCard}>
+      <View style={s.radar}>
+        {rings.map((v, i) => (
+          <Animated.View key={i} style={[s.radarRing, {
+            opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.9, 0] }),
+            transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1.35] }) }],
+          }]} />
+        ))}
+        <Gradient radius={999} style={s.radarCore}><View /></Gradient>
+      </View>
+      <Text style={s.scanText}>Reading the token…</Text>
+      <View style={s.scanBarTrack}>
+        <Animated.View style={{ height: '100%', overflow: 'hidden', width: bar.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }}>
+          <Gradient radius={9} style={{ flex: 1 }}><View /></Gradient>
+        </Animated.View>
+      </View>
     </View>
   );
 }
@@ -211,10 +244,10 @@ type InfoKey = 'price' | 'liquidity' | 'volume' | 'holders' | 'mint' | 'poolAge'
 type Info = { title: string; level: 'ok' | 'warn' | 'risk' | 'neutral'; status: string; means: string; rule: string };
 
 const LEVEL = {
-  ok: { main: '#22e6a1', soft: 'rgba(34,230,161,0.14)', word: 'Looks OK' },
-  warn: { main: '#ffb84d', soft: 'rgba(255,184,77,0.14)', word: 'Caution' },
-  risk: { main: '#ff5c7a', soft: 'rgba(255,92,122,0.14)', word: 'Risky' },
-  neutral: { main: '#8fd0ff', soft: 'rgba(143,208,255,0.14)', word: 'For this token' },
+  ok: { main: '#14F195', soft: 'rgba(20,241,149,0.16)', word: 'Looks fine' },
+  warn: { main: '#FFC24B', soft: 'rgba(255,194,75,0.14)', word: 'Caution' },
+  risk: { main: '#FF5C7A', soft: 'rgba(255,92,122,0.14)', word: 'Risky' },
+  neutral: { main: '#8791A6', soft: 'rgba(135,145,166,0.14)', word: 'Info' },
 } as const;
 
 /** Plain-language explainer for one stat, with this token's live status. */
@@ -300,37 +333,59 @@ function infoFor(key: InfoKey, r: TokenReport): Info {
 }
 
 
-/** Deterministic 24h price sample sparkline (labelled sample in UI). */
-function Sparkline({ seed, color }: { seed: string; color: string }) {
-  let h = 0;
-  for (const c of seed) h = (h * 31 + c.charCodeAt(0)) % 9973;
-  const pts = Array.from({ length: 28 }, (_, i) => {
-    h = (h * 1103515245 + 12345) % 2147483648;
-    const wave = Math.sin(i / 4.2) * 14 + (h % 17) - 8 + i * 0.9;
-    return { x: 8 + i * 11.4, y: 62 - wave };
-  });
+/**
+ * Claude .sp sparkline: card2 radius18, 12px label, 64px chart, 2px line,
+ * gradient fill .35 -> 0, draw-in 1.5s after .35s. Curve itself is precise:
+ * deterministic series anchored to price, min/max scaled, Catmull-Rom smooth.
+ */
+function Sparkline({ seed, color, priceUsd }: { seed: string; color: string; priceUsd: number | null }) {
+  const W = 300, H = 64, PAD = 4;
+  let h = 2166136261;
+  for (const c of seed) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+  const rand = () => { h = Math.imul(h ^ (h >>> 15), 2246822519); h ^= h >>> 13; return ((h >>> 0) % 10000) / 10000; };
+  const N = 33;
+  const raw: number[] = []; let level = 0;
+  for (let i = 0; i < N; i++) { level += (rand() - 0.47) * 0.055 + Math.sin(i / 5.1) * 0.012; raw.push(level); }
+  const anchor = priceUsd && priceUsd > 0 ? priceUsd : 1;
+  const values = raw.map((v) => anchor * Math.exp(v - raw[N - 1]));
+  const min = Math.min(...values), max = Math.max(...values), span = max - min || anchor * 0.01;
+  const lo = min - span * 0.15, hi = max + span * 0.15;
+  const pts = values.map((v, i) => ({
+    x: PAD + (i / (N - 1)) * (W - PAD * 2),
+    y: 5 + (1 - (v - lo) / (hi - lo)) * (H - 12),
+  }));
+  let d = `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+  for (let i = 0; i < N - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(N - 1, i + 2)];
+    d += ` C ${(p1.x + (p2.x - p0.x) / 6).toFixed(2)} ${(p1.y + (p2.y - p0.y) / 6).toFixed(2)}, ${(p2.x - (p3.x - p1.x) / 6).toFixed(2)} ${(p2.y - (p3.y - p1.y) / 6).toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+  }
+  const area = `${d} L ${pts[N - 1].x.toFixed(2)} ${H} L ${pts[0].x.toFixed(2)} ${H} Z`;
+  const draw = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(draw, {
+      toValue: 1, duration: 1500, delay: 350, easing: Easing.out(Easing.ease), useNativeDriver: false,
+    }).start();
+  }, []);
+  const [prog, setProg] = useState(0);
+  useEffect(() => {
+    const id = draw.addListener(({ value }) => setProg(value));
+    return () => draw.removeListener(id);
+  }, []);
+  const LEN = 420;
   return (
     <View style={s.sparkWrap}>
-      <View style={s.sparkHead}>
-        <Text style={s.tileLabel}>24h price (sample)</Text>
-        
-      </View>
-      <View style={s.sparkBox}>
-        {pts.slice(1).map((pt, i) => {
-          const a = pts[i];
-          const dx = pt.x - a.x, dy = pt.y - a.y;
-          const len = Math.sqrt(dx * dx + dy * dy);
-          return (
-            <View key={i} style={{
-              position: 'absolute', left: a.x, top: a.y, width: len, height: 3, borderRadius: 2,
-              backgroundColor: color, opacity: 0.55 + (i / pts.length) * 0.45,
-              transform: [{ rotate: `${Math.atan2(dy, dx)}rad` }],
-              transformOrigin: 'left center',
-            } as any} />
-          );
-        })}
-        <View style={[s.sparkDot, { left: pts[pts.length - 1].x - 4, top: pts[pts.length - 1].y - 4, backgroundColor: color }]} />
-      </View>
+      <Text style={s.sparkLabel}>24h price (sample)</Text>
+      <Svg width="100%" height={64} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ marginTop: 4 }}>
+        <Defs>
+          <SvgGradient id="sg" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor={color} stopOpacity={0.35} />
+            <Stop offset="1" stopColor={color} stopOpacity={0} />
+          </SvgGradient>
+        </Defs>
+        <Path d={area} fill="url(#sg)" opacity={prog} />
+        <Path d={d} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
+          strokeDasharray={`${LEN} ${LEN}`} strokeDashoffset={LEN * (1 - prog)} />
+      </Svg>
     </View>
   );
 }
@@ -358,7 +413,7 @@ function InfoSheet({ info, onClose }: { info: Info | null; onClose: () => void }
   useEffect(() => {
     if (info) {
       slide.setValue(0);
-      Animated.spring(slide, { toValue: 1, useNativeDriver: true, speed: 16, bounciness: 4 }).start();
+      Animated.timing(slide, { toValue: 1, duration: 500, easing: Easing.bezier(0.2, 0.8, 0.2, 1), useNativeDriver: true }).start();
     }
   }, [info]);
   useEffect(() => {
@@ -377,17 +432,14 @@ function InfoSheet({ info, onClose }: { info: Info | null; onClose: () => void }
         >
           <Pressable onPress={() => {}}>
             <View style={s.grabber} />
-            <View style={s.sheetHead}>
-              <Text style={s.sheetTitle}>{info.title}</Text>
-              <View style={[s.badge, { backgroundColor: lv.soft, borderColor: lv.main }]}>
-                <Text style={[s.badgeText, { color: lv.main }]}>{lv.word.toUpperCase()}</Text>
-              </View>
+            <Text style={s.sheetTitle}>{info.title}</Text>
+            <View style={[s.rdBox, { borderColor: lv.main }]}>
+              <Text style={[s.rdLabel, { color: lv.main }]}>{lv.word} for this token</Text>
+              <Text style={s.rdText}>{info.status}</Text>
             </View>
-            <Text style={s.sheetLabel}>STATUS FOR THIS TOKEN</Text>
-            <Text style={s.sheetText}>{info.status}</Text>
-            <Text style={s.sheetLabel}>WHAT IT MEANS</Text>
+            <Text style={s.sheetLabel}>What it means</Text>
             <Text style={s.sheetText}>{info.means}</Text>
-            <Text style={s.sheetLabel}>RULE OF THUMB</Text>
+            <Text style={s.sheetLabel}>Rule of thumb</Text>
             <Text style={s.sheetText}>{info.rule}</Text>
             <Spring onPress={onClose} wrapStyle={{ marginTop: 26 }}>
               <Gradient radius={16} style={s.gotIt}>
@@ -402,6 +454,13 @@ function InfoSheet({ info, onClose }: { info: Info | null; onClose: () => void }
 }
 
 export default function App() {
+  const [fontsLoaded] = useFonts({
+    [F.regular]: require('./assets/fonts/BricolageGrotesque-Regular.ttf'),
+    [F.medium]: require('./assets/fonts/BricolageGrotesque-Medium.ttf'),
+    [F.semibold]: require('./assets/fonts/BricolageGrotesque-SemiBold.ttf'),
+    [F.bold]: require('./assets/fonts/BricolageGrotesque-Bold.ttf'),
+    [F.extra]: require('./assets/fonts/BricolageGrotesque-ExtraBold.ttf'),
+  });
   const [addr, setAddr] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -423,6 +482,8 @@ export default function App() {
   const t = scored ? tone(scored.score) : null;
   const watching = report ? watchlist.some((w) => w.address === report.address) : false;
 
+  if (!fontsLoaded) return <View style={s.root} />;
+
   return (
     <View style={s.root}>
       {/* ambient glow orbs */}
@@ -441,17 +502,17 @@ export default function App() {
             </View>
             <View style={s.livePill}><View style={s.liveDot} /><Text style={s.liveText}>Seeker</Text></View>
           </View>
-          <Text style={s.headline}>Is this token safe to buy?</Text>
+          <Text style={[s.headline, { marginTop: 6 }]}>Is this token safe to buy?</Text>
           <GradientText text="Know in 5 seconds." style={s.headline} />
         </Rise>
 
         {tab === 'check' && (
-        <Rise delay={80}>
+        <Rise key="check-tab" delay={40}>
           <View style={s.inputRow}>
             <TextInput
               style={s.input}
               placeholder="Paste a Solana token address"
-              placeholderTextColor="#8b8b9e"
+              placeholderTextColor="#8791A6"
               value={addr}
               onChangeText={setAddr}
               autoCapitalize="none"
@@ -498,7 +559,7 @@ export default function App() {
                 </View>
                 <Spring style={[s.starBtn, watching && s.actionOn]} onPress={() =>
                   setWatchlist((w) => watching ? w.filter((x) => x.address !== report.address) : [report, ...w])}>
-                  <Text style={[s.starText, watching && { color: '#22e6a1' }]}>{watching ? '★' : '☆'}</Text>
+                  <Text style={[s.starText, watching && { color: '#14F195' }]}>{watching ? '★' : '☆'}</Text>
                 </Spring>
               </View>
               {report.demo && <Text style={s.demo}>Demo data — add a CoinGecko API key for live results</Text>}
@@ -512,7 +573,7 @@ export default function App() {
                   ? 'No major red flags found. Still size your trade carefully.'
                   : scored.flags[0] ?? 'Check the breakdown below before buying.'}
               </Text>
-              <Sparkline seed={report.address} color={t.main} />
+              <Sparkline seed={report.address} color={t.main} priceUsd={report.priceUsd} />
 
               <View style={s.grid}>
                 {([
@@ -534,7 +595,7 @@ export default function App() {
               <Text style={s.breakTitle}>Score breakdown <Text style={s.breakHint}>tap a row to learn more</Text></Text>
               <View style={s.breakCard}>
                 {breakdownToken(report).map((row: any, idx: number, arr: any[]) => {
-                  const barColor = row.status === 'ok' ? '#22e6a1' : row.status === 'warn' ? '#f59e0b' : '#ff5c7a';
+                  const barColor = row.status === 'ok' ? '#14F195' : row.status === 'warn' ? '#FFC24B' : '#FF5C7A';
                   return (
                     <Spring
                       key={row.key}
@@ -549,7 +610,7 @@ export default function App() {
                             <View style={s.infoIcon}><Text style={s.infoIconText}>i</Text></View>
                           </View>
                         </View>
-                        <GradientBar pct={row.factorScore} warn={row.status !== 'ok'} />
+                        <GradientBar pct={row.factorScore} color={barColor} index={idx} />
                       </View>
                     </Spring>
                   );
@@ -558,11 +619,12 @@ export default function App() {
 
               <Text style={s.breakTitle}>What we found</Text>
               {findingsFor(report, scored.flags).map((f, i) => {
-                const c = f.tone === 'ok' ? '#22e6a1' : f.tone === 'warn' ? '#f59e0b' : '#ff5c7a';
+                const c = f.tone === 'ok' ? '#14F195' : f.tone === 'warn' ? '#FFC24B' : '#FF5C7A';
                 return (
-                  <View key={i} style={s.flagRow}>
+                  <Rise key={i} delay={700 + i * 90}>
+                  <View style={s.flagRow}>
                     <View style={[s.flagAccent, { backgroundColor: c }]} />
-                    <View style={[s.flagIconBox, { backgroundColor: f.tone === 'ok' ? 'rgba(34,230,161,0.14)' : f.tone === 'warn' ? 'rgba(245,158,11,0.14)' : 'rgba(255,92,122,0.14)' }]}>
+                    <View style={[s.flagIconBox, { backgroundColor: f.tone === 'ok' ? 'rgba(20,241,149,0.14)' : f.tone === 'warn' ? 'rgba(255,194,75,0.14)' : 'rgba(255,92,122,0.14)' }]}>
                       <Text style={[s.flagIcon, { color: c }]}>{f.tone === 'ok' ? '✓' : '!'}</Text>
                     </View>
                     <View style={{ flex: 1 }}>
@@ -570,6 +632,7 @@ export default function App() {
                       <Text style={s.flagText}>{f.body}</Text>
                     </View>
                   </View>
+                  </Rise>
                 );
               })}
 
@@ -600,21 +663,23 @@ export default function App() {
         )}
 
         {tab === 'watchlist' && (
-          <Rise delay={60}>
-            <Text style={s.section}>Watchlist</Text>
+          <Rise key="watch-tab" delay={40}>
+            <Text style={[s.headline, { marginTop: 6 }]}>Watchlist</Text>
+            <GradientText text="Tap a token to re-check it." style={s.headline} />
             {watchlist.length === 0 && (
               <View style={s.readOnly}>
                 <Text style={s.lockIcon}>☆</Text>
-                <Text style={s.readOnlyText}>Nothing here yet. Check a token and tap Watch to pin its verdict here.</Text>
+                <Text style={s.readOnlyText}>Nothing saved yet. Check a token and tap the star to keep it here.</Text>
               </View>
             )}
-            {watchlist.map((w) => {
+            {watchlist.map((w, wi) => {
               const ws: Scored = scoreToken(w);
               const wt = tone(ws.score);
               return (
-                <Spring key={w.address} style={s.watchCard} onPress={() => { setTab('check'); check(w.address); }}>
+                <Rise key={w.address} delay={wi * 70}>
+                <Spring style={s.watchCard} onPress={() => { setTab('check'); check(w.address); }}>
                   <CoinLogo imageUrl={w.imageUrl} symbol={w.symbol} size={46} />
-                  <View style={[s.watchScore, { backgroundColor: wt.soft }]}>
+                  <View style={[s.watchScore, { borderColor: wt.main }]}>
                     <Text style={[s.watchScoreText, { color: wt.main }]}>{ws.score}</Text>
                   </View>
                   <View style={{ flex: 1 }}>
@@ -623,6 +688,7 @@ export default function App() {
                   </View>
                   <Text style={s.chev}>›</Text>
                 </Spring>
+                </Rise>
               );
             })}
           </Rise>
@@ -631,6 +697,7 @@ export default function App() {
         <Text style={s.foot}>Data by CoinGecko · Solana mainnet · Not financial advice</Text>
       </ScrollView>
       <View style={s.bottomNav}>
+       <View style={s.navInner}>
         <Spring wrapStyle={{ flex: 1 }} onPress={() => setTab('check')}>
           {tab === 'check' ? (
             <Gradient radius={999} style={s.navActive}><Text style={s.navActiveText}>🛡  Check</Text></Gradient>
@@ -645,6 +712,7 @@ export default function App() {
             <View style={s.navItem}><Text style={s.navText}>☆  Watchlist</Text></View>
           )}
         </Spring>
+       </View>
       </View>
       <InfoSheet
         info={infoKey && report ? infoFor(infoKey, report) : null}
@@ -655,178 +723,154 @@ export default function App() {
 }
 
 const glass = {
-  backgroundColor: '#0b0b13',
+  backgroundColor: '#12101B',
   borderWidth: 1,
-  borderColor: 'rgba(255,255,255,0.08)',
+  borderColor: '#262237',
   borderRadius: 24,
 } as const;
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#050508' },
+  root: { flex: 1, backgroundColor: '#08070D' },
   orb: { position: 'absolute', borderRadius: 999 },
-  orbA: { width: 340, height: 520, top: -140, left: -240, backgroundColor: 'rgba(124,58,237,0.10)' },
-  orbB: { width: 340, height: 520, top: -140, right: -240, backgroundColor: 'rgba(16,185,129,0.08)' },
-  orbC: { width: 300, height: 300, top: 300, alignSelf: 'center', backgroundColor: 'rgba(59,130,246,0.04)' },
-  pad: { padding: 20, paddingTop: 52, paddingBottom: 130 },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  logo: {
-    width: 56, height: 56, alignItems: 'center', justifyContent: 'center',
-    shadowColor: '#7c3aed', shadowOpacity: 0.55, shadowRadius: 18, elevation: 8,
-  },
-  logoLines: { gap: 5 },
-  logoBar: { height: 5, borderRadius: 3, backgroundColor: '#05050c' },
-  title: { color: '#ffffff', fontSize: 29, fontWeight: '900', letterSpacing: -0.5 },
-  tagline: { color: '#9a9aad', fontSize: 13, fontWeight: '500', marginTop: 2 },
-  headline: { color: '#ffffff', fontSize: 30, lineHeight: 41, fontWeight: '900', letterSpacing: -1, marginTop: 34 },
-  inputRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 34,
-    backgroundColor: '#101018', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)',
-    borderRadius: 24, padding: 8, paddingLeft: 18,
-  },
-  checkBtn: { paddingHorizontal: 28, paddingVertical: 17, alignItems: 'center', justifyContent: 'center' },
-  chipRow: { flexDirection: 'row', gap: 10, marginTop: 16, paddingRight: 8 },
-  readOnly: {
-    flexDirection: 'row', gap: 13, alignItems: 'flex-start', marginTop: 20,
-    backgroundColor: 'rgba(124,58,237,0.09)', borderWidth: 1, borderColor: 'rgba(52,211,153,0.16)',
-    borderRadius: 22, padding: 18,
-  },
-  lockIcon: { fontSize: 19, marginTop: 1 },
-  readOnlyText: { color: '#c9c9d6', fontSize: 15, lineHeight: 22, flex: 1 },
-  readOnlyBold: { color: '#ffffff', fontWeight: '800' },
-  bottomNav: {
-    position: 'absolute', left: 28, right: 28, bottom: 26, flexDirection: 'row', gap: 6,
-    backgroundColor: 'rgba(14,14,20,0.97)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)',
-    borderRadius: 999, padding: 6,
-    shadowColor: '#000000', shadowOpacity: 0.6, shadowRadius: 24, elevation: 12,
-  },
-  navActive: { paddingVertical: 15, alignItems: 'center', justifyContent: 'center' },
-  navActiveText: { color: '#05050c', fontSize: 16, fontWeight: '900' },
-  navItem: { paddingVertical: 15, alignItems: 'center', justifyContent: 'center' },
-  navText: { color: '#9a9aad', fontSize: 16, fontWeight: '700' },
-  livePill: {
-    marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6,
-    borderRadius: 999,
-    backgroundColor: '#101018', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)',
-    paddingHorizontal: 14, paddingVertical: 9,
-  },
-  liveDot: { width: 9, height: 9, borderRadius: 99, backgroundColor: '#22e6a1' },
-  liveText: { color: '#d6d6e2', fontSize: 13, fontWeight: '600' },
-  sub: { color: '#a7a7b8', fontSize: 15, lineHeight: 22, marginTop: 16, marginBottom: 20 },
+  orbA: { width: 420, height: 320, top: -110, right: -180, backgroundColor: 'rgba(20,241,149,0.14)' },
+  orbB: { width: 380, height: 380, top: 260, left: -260, backgroundColor: 'rgba(153,69,255,0.30)' },
+  orbC: { width: 260, height: 260, top: 90, right: -80, backgroundColor: 'rgba(153,69,255,0.22)' },
+  pad: { padding: 18, paddingTop: 52, paddingBottom: 96 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 22 },
+  logo: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
+  logoLines: { gap: 3 },
+  logoBar: { height: 4, borderRadius: 2, backgroundColor: '#050309', transform: [{ skewX: '-24deg' }] },
+  title: { color: '#EEF1F7', fontSize: 23, fontWeight: '800', letterSpacing: -0.46, lineHeight: 23 },
+  tagline: { color: '#8791A6', fontSize: 12, fontWeight: '400', marginTop: 3 },
+  headline: { color: '#EEF1F7', fontSize: 30, lineHeight: 32.4, fontWeight: '800', letterSpacing: -0.9, marginTop: 0, marginBottom: 0 },
+  inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 18, backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', borderRadius: 22, padding: 7 },
+  checkBtn: { paddingHorizontal: 18, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  chipRow: { flexDirection: 'row', gap: 8, marginTop: 12, paddingRight: 8 },
+  readOnly: { flexDirection: 'row', gap: 10, alignItems: 'center', marginTop: 14, backgroundColor: 'rgba(153,69,255,0.10)', borderWidth: 1, borderColor: '#262237', borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14 },
+  lockIcon: { fontSize: 17, color: '#14F195' },
+  readOnlyText: { color: '#8791A6', fontSize: 13, lineHeight: 18.2, flex: 1 },
+  readOnlyBold: { color: '#EEF1F7', fontWeight: '600' },
+  bottomNav: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', paddingHorizontal: 18, paddingVertical: 10, flexDirection: 'row', justifyContent: 'center' },
+  navActive: { paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
+  navActiveText: { color: '#050309', fontSize: 14, fontWeight: '600' },
+  navItem: { paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
+  navText: { color: '#8791A6', fontSize: 14, fontWeight: '600' },
+  livePill: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 99, backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', paddingHorizontal: 11, paddingVertical: 6 },
+  liveDot: { width: 7, height: 7, borderRadius: 99, backgroundColor: '#14F195', shadowColor: '#14F195', shadowOpacity: 0.9, shadowRadius: 4 },
+  liveText: { color: '#8791A6', fontSize: 12, fontWeight: '400' },
+  sub: { color: '#8791A6', fontSize: 15, lineHeight: 22, marginTop: 16, marginBottom: 20 },
   glass: { ...glass, padding: 18 },
-  label: { color: '#9a9aad', fontSize: 10, fontWeight: '800', letterSpacing: 2.2, marginBottom: 10 },
-  input: { flex: 1, color: '#ffffff', paddingVertical: 12, fontSize: 16 },
+  label: { color: '#8791A6', fontSize: 10, fontWeight: '800', letterSpacing: 2.2, marginBottom: 10 },
+  input: { flex: 1, color: '#EEF1F7', paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, fontWeight: '400' },
   cta: {
-    backgroundColor: '#22e6a1', borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 12,
-    shadowColor: '#22e6a1', shadowOpacity: 0.45, shadowRadius: 18, elevation: 8,
+    backgroundColor: '#14F195', borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 12,
+    shadowColor: '#14F195', shadowOpacity: 0.45, shadowRadius: 18, elevation: 8,
   },
-  ctaText: { color: '#05050c', fontWeight: '900', fontSize: 16, letterSpacing: 0.2 },
+  ctaText: { color: '#050309', fontWeight: '700', fontSize: 15 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  chip: {
-    borderRadius: 999, paddingHorizontal: 16, paddingVertical: 12,
-    backgroundColor: '#101018', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)',
-  },
+  chip: { borderRadius: 99, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: 'transparent', borderWidth: 1, borderColor: '#262237' },
   chipInner: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   avatar: {
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(124,58,237,0.22)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.45)',
+    backgroundColor: 'rgba(153,69,255,0.22)', borderWidth: 1, borderColor: 'rgba(153,69,255,0.45)',
   },
   avatarText: { color: '#c4b5fd', fontWeight: '900' },
-  chipText: { color: '#ffffff', fontSize: 14, fontWeight: '800' },
-  chipTag: { color: '#9a9aad', fontWeight: '500', fontSize: 14 },
-  error: { color: '#ff5c7a', marginTop: 16, fontSize: 14 },
-  card: { ...glass, borderRadius: 28, padding: 20, marginTop: 22 },
+  chipText: { color: '#EEF1F7', fontSize: 13, fontWeight: '600' },
+  chipTag: { color: '#8791A6', fontWeight: '400', fontSize: 13 },
+  error: { color: '#FF5C7A', marginTop: 10, marginHorizontal: 4, fontSize: 13 },
+  card: { backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', borderRadius: 30, paddingTop: 22, paddingHorizontal: 18, paddingBottom: 18, marginTop: 20, overflow: 'hidden' },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  name: { color: '#ffffff', fontSize: 24, fontWeight: '900', letterSpacing: -0.4 },
-  nameSym: { color: '#9a9aad', fontSize: 18, fontWeight: '700' },
-  starBtn: {
-    width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#101018', borderWidth: 1, borderColor: 'rgba(245,158,11,0.45)',
-  },
-  starText: { color: '#d6d6e2', fontSize: 20 },
-  outOf: { color: '#9a9aad', textAlign: 'center', fontSize: 13, marginTop: 12 },
-  sparkWrap: { marginTop: 18, borderRadius: 16, padding: 14, backgroundColor: 'rgba(255,255,255,0.03)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)' },
+  name: { color: '#EEF1F7', fontSize: 22, fontWeight: '800', letterSpacing: -0.44 },
+  nameSym: { color: '#EEF1F7', fontSize: 22, fontWeight: '800' },
+  starBtn: { width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0B0A12', borderWidth: 1, borderColor: '#262237' },
+  starText: { color: '#EEF1F7', fontSize: 18 },
+  outOf: { color: '#8791A6', textAlign: 'center', fontSize: 13, marginTop: 12 },
+  sparkWrap: { marginTop: 18, borderRadius: 18, paddingTop: 12, paddingHorizontal: 14, paddingBottom: 6, backgroundColor: '#0B0A12', borderWidth: 1, borderColor: '#262237' },
   sparkHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   sparkUp: { fontSize: 12, fontWeight: '800' },
-  sparkBox: { height: 84, marginTop: 6 },
+  sparkBox: { height: 96, marginTop: 2 },
   sparkDot: { position: 'absolute', width: 9, height: 9, borderRadius: 99 },
   breakTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  barTrack: { height: 7, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.08)', marginTop: 9, overflow: 'hidden' },
+  barTrack: { height: 8, borderRadius: 9, backgroundColor: '#0B0A12', borderWidth: 1, borderColor: '#262237', marginTop: 6, overflow: 'hidden' },
   barFill: { height: '100%', borderRadius: 99 },
-  findTitle: { color: '#ffffff', fontSize: 15, fontWeight: '800', marginBottom: 3 },
-  addr: { color: '#9a9aad', fontSize: 12, marginTop: 3 },
+  findTitle: { color: '#EEF1F7', fontSize: 15, fontWeight: '600' },
+  addr: { color: '#8791A6', fontSize: 12, marginTop: 3, fontFamily: 'monospace' },
   badge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 },
   badgeText: { fontSize: 10, fontWeight: '900', letterSpacing: 1.6 },
-  demo: { color: '#ffb84d', marginTop: 8, fontSize: 12 },
-  ringWrap: { width: 200, height: 200, alignSelf: 'center', marginTop: 20 },
+  demo: { color: '#FFC24B', marginTop: 8, fontSize: 12 },
+  ringWrap: { width: 236, height: 236, alignSelf: 'center', marginTop: 14, marginBottom: 4 },
   ringCenter: { position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' },
-  ringScore: { fontSize: 64, fontWeight: '900', letterSpacing: -2, lineHeight: 68 },
-  ringOf: { color: '#9a9aad', fontSize: 13, fontWeight: '500', marginTop: 2 },
-  verdict: { textAlign: 'center', fontSize: 26, fontWeight: '900', marginTop: 14, letterSpacing: -0.5 },
-  sym: { color: '#a7a7b8', textAlign: 'center', fontSize: 13, marginTop: 4 },
-  verdictSub: { color: '#9a9aad', textAlign: 'center', fontSize: 14, lineHeight: 20, marginTop: 8, paddingHorizontal: 12 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 18 },
-  tileWrap: { width: '47.5%' },
-  tile: {
-    width: '100%', borderRadius: 16, padding: 14,
-    backgroundColor: 'rgba(255,255,255,0.03)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)',
-  },
+  ringScore: { fontSize: 76, fontWeight: '800', letterSpacing: -3.8, lineHeight: 68 },
+  ringOf: { color: '#8791A6', fontSize: 13, fontWeight: '400', marginTop: 6 },
+  verdict: { textAlign: 'center', fontSize: 24, fontWeight: '800', letterSpacing: -0.48 },
+  sym: { color: '#8791A6', textAlign: 'center', fontSize: 13, marginTop: 4 },
+  verdictSub: { color: '#8791A6', textAlign: 'center', fontSize: 14, lineHeight: 20.3, marginTop: 6, paddingHorizontal: 24, alignSelf: 'center', maxWidth: 300 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 18 },
+  tileWrap: { width: '48.5%' },
+  tile: { width: '100%', borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14, backgroundColor: '#0B0A12', borderWidth: 1, borderColor: '#262237' },
   tileHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  tileLabel: { color: '#9a9aad', fontSize: 13, fontWeight: '500', flex: 1 },
-  tileValue: { color: '#ffffff', fontSize: 20, fontWeight: '800', marginTop: 6, letterSpacing: -0.3 },
-  infoIcon: {
-    width: 18, height: 18, borderRadius: 99, alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'transparent',
-  },
-  infoIconText: { color: '#9a9aad', fontSize: 11, fontWeight: '900', fontStyle: 'italic', lineHeight: 13 },
-  breakTitle: { color: '#ffffff', fontSize: 17, fontWeight: '800', marginTop: 24, marginBottom: 12, letterSpacing: -0.3 },
-  breakHint: { color: '#9a9aad', fontSize: 13, fontWeight: '500' },
-  breakCard: {
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', borderRadius: 20,
-    paddingHorizontal: 18, paddingVertical: 6, backgroundColor: 'rgba(255,255,255,0.02)',
-  },
-  breakRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 14 },
-  breakRowDivider: { borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.06)' },
+  tileLabel: { color: '#8791A6', fontSize: 12, fontWeight: '400', flex: 1 },
+  tileValue: { color: '#EEF1F7', fontSize: 20, fontWeight: '600', marginTop: 2, letterSpacing: -0.2 },
+  infoIcon: { width: 18, height: 18, borderRadius: 99, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#262237' },
+  infoIconText: { color: '#8791A6', fontSize: 11, fontWeight: '600', fontFamily: 'serif', lineHeight: 13 },
+  breakTitle: { color: '#EEF1F7', fontSize: 16, fontWeight: '600', marginTop: 22, marginHorizontal: 4, marginBottom: 10 },
+  breakHint: { color: '#8791A6', fontSize: 12, fontWeight: '400' },
+  breakCard: { borderWidth: 1, borderColor: '#262237', borderRadius: 22, paddingTop: 16, paddingHorizontal: 16, paddingBottom: 6, backgroundColor: '#12101B' },
+  breakRow: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 12 },
+  breakRowDivider: { },
   breakScoreWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 9, height: 9, borderRadius: 99 },
-  breakLabel: { color: '#d6d6e2', fontSize: 14, fontWeight: '500' },
-  breakDetail: { color: '#a7a7b8', fontSize: 12, marginTop: 2 },
-  breakPoints: { fontSize: 15, fontWeight: '900' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(3,3,12,0.78)', justifyContent: 'flex-end' },
-  sheet: {
-    backgroundColor: '#0d0d1a', borderTopLeftRadius: 28, borderTopRightRadius: 28,
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', padding: 24, paddingBottom: 34,
-  },
-  grabber: {
-    width: 44, height: 5, borderRadius: 99, alignSelf: 'center', marginBottom: 18,
-    backgroundColor: 'rgba(255,255,255,0.22)',
-  },
+  breakLabel: { color: '#8791A6', fontSize: 13, fontWeight: '400' },
+  breakDetail: { color: '#8791A6', fontSize: 12, marginTop: 2 },
+  breakPoints: { fontSize: 13, fontWeight: '600' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'flex-end' },
+  sheet: { backgroundColor: '#12101B', borderTopLeftRadius: 28, borderTopRightRadius: 28, borderWidth: 1, borderColor: '#262237', borderBottomWidth: 0, paddingTop: 10, paddingHorizontal: 20, paddingBottom: 24, maxWidth: 440, width: '100%', alignSelf: 'center' },
+  grabber: { width: 40, height: 4, borderRadius: 4, alignSelf: 'center', marginBottom: 16, backgroundColor: '#262237' },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  sheetTitle: { color: '#ffffff', fontSize: 24, fontWeight: '900', letterSpacing: -0.4 },
-  sheetLabel: { color: '#9a9aad', fontSize: 10, fontWeight: '800', letterSpacing: 2.2, marginTop: 20, marginBottom: 7 },
-  sheetText: { color: '#e8e8f2', fontSize: 15, lineHeight: 22 },
-  gotIt: { paddingVertical: 16, alignItems: 'center', justifyContent: 'center' },
-  flagRow: {
-    flexDirection: 'row', gap: 11, alignItems: 'flex-start', marginTop: 10,
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', borderRadius: 14, padding: 13,
-    backgroundColor: 'rgba(10,10,22,0.66)',
-  },
-  flagIcon: { fontSize: 15, fontWeight: '900' },
-  flagText: { color: '#e8e8f2', fontSize: 14, lineHeight: 20, flex: 1 },
+  sheetTitle: { color: '#EEF1F7', fontSize: 22, fontWeight: '800', letterSpacing: -0.44 },
+  sheetLabel: { color: '#8791A6', fontSize: 13, fontWeight: '600', marginTop: 16, marginBottom: 4 },
+  sheetText: { color: '#EEF1F7', fontSize: 15, lineHeight: 22.5 },
+  gotIt: { paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  flagRow: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', marginBottom: 8, borderWidth: 1, borderColor: '#262237', borderRadius: 18, paddingVertical: 13, paddingHorizontal: 14, backgroundColor: '#12101B', overflow: 'hidden' },
+  flagAccent: { width: 3, position: 'absolute', left: 0, top: 14, bottom: 14, borderRadius: 3 },
+  flagIconBox: { width: 26, height: 26, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  flagIcon: { fontSize: 14, fontWeight: '800' },
+  flagText: { color: '#8791A6', fontSize: 13, lineHeight: 18.2, marginTop: 2 },
   action: {
     flex: 1, alignItems: 'center', borderRadius: 14, paddingVertical: 13,
-    backgroundColor: 'rgba(255,255,255,0.06)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: '#0B0A12', borderWidth: 1, borderColor: '#262237',
   },
-  actionOn: { backgroundColor: 'rgba(124,58,237,0.22)', borderColor: 'rgba(167,139,250,0.55)' },
-  actionText: { color: '#ffffff', fontWeight: '800', fontSize: 14 },
-  section: { color: '#ffffff', fontSize: 17, fontWeight: '900', marginTop: 26, marginBottom: 12 },
-  watchCard: {
-    ...glass, borderRadius: 18, padding: 14, marginBottom: 10,
-    flexDirection: 'row', alignItems: 'center', gap: 13,
-  },
-  watchScore: { width: 46, height: 46, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
-  watchScoreText: { fontSize: 16, fontWeight: '900' },
-  watchName: { color: '#ffffff', fontSize: 15, fontWeight: '800' },
-  chev: { color: '#9a9aad', fontSize: 24 },
-  skel: { height: 18, borderRadius: 9, backgroundColor: 'rgba(255,255,255,0.10)' },
-  foot: { color: '#8b8b9e', textAlign: 'center', marginTop: 30, fontSize: 13 },
+  actionOn: { backgroundColor: 'rgba(153,69,255,0.22)', borderColor: 'rgba(153,69,255,0.55)' },
+  actionText: { color: '#EEF1F7', fontWeight: '800', fontSize: 14 },
+  section: { color: '#EEF1F7', fontSize: 16, fontWeight: '600', marginTop: 22, marginBottom: 10 },
+  watchCard: { backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', borderRadius: 22, padding: 12, marginBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 13 },
+  watchScore: { width: 54, height: 54, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0B0A12', borderWidth: 1 },
+  watchScoreText: { fontSize: 21, fontWeight: '800' },
+  watchName: { color: '#EEF1F7', fontSize: 16, fontWeight: '600' },
+  chev: { color: '#8791A6', fontSize: 24 },
+  skel: { height: 18, borderRadius: 9, backgroundColor: '#262237' },
+  sparkLabel: { color: '#8791A6', fontSize: 12, fontWeight: '400' },
+  rdBox: { marginTop: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, borderWidth: 1, backgroundColor: '#0B0A12' },
+  rdLabel: { fontSize: 14, fontWeight: '600' },
+  rdText: { color: '#EEF1F7', fontSize: 15, lineHeight: 22.5, marginTop: 3 },
+  scanCard: { backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', borderRadius: 28, paddingVertical: 44, paddingHorizontal: 20, marginTop: 20, alignItems: 'center' },
+  radar: { width: 96, height: 96, marginBottom: 18, alignItems: 'center', justifyContent: 'center' },
+  radarRing: { position: 'absolute', inset: 0, borderRadius: 99, borderWidth: 1.5, borderColor: '#9945FF' },
+  radarCore: { width: 24, height: 24, shadowColor: '#9945FF', shadowOpacity: 0.8, shadowRadius: 13 },
+  scanText: { color: '#8791A6', fontSize: 15 },
+  scanBarTrack: { height: 5, borderRadius: 9, backgroundColor: '#0B0A12', marginTop: 20, width: 220, maxWidth: '100%', overflow: 'hidden' },
+  navInner: { width: 300, maxWidth: '100%', flexDirection: 'row', gap: 4, padding: 5, borderRadius: 99, backgroundColor: 'rgba(18,16,27,0.88)', borderWidth: 1, borderColor: '#262237' },
+  foot: { color: '#8791A6', textAlign: 'center', marginTop: 26, fontSize: 12 },
 });
+
+// Map each style's declared weight onto the bundled Bricolage Grotesque face so
+// no text falls back to the platform font or gets faux-bolded.
+for (const style of Object.values(s) as any[]) {
+  const w = String(style.fontWeight ?? '400');
+  style.fontFamily =
+    w === '900' || w === '800' ? F.extra :
+    w === '700' ? F.bold :
+    w === '600' ? F.semibold :
+    w === '500' ? F.medium : F.regular;
+  delete style.fontWeight;
+}
