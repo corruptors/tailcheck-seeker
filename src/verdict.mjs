@@ -16,6 +16,44 @@ export function scoreToken(t) {
   return { score, verdict, flags };
 }
 
+// Per-factor score breakdown, mirroring scoreToken's deductions exactly.
+// status: 'ok' | 'warn' | 'risk'. points = points deducted for that factor.
+export function breakdownToken(t) {
+  const liq = t.liquidityUsd ?? 0;
+  const top10 = t.top10HolderPct ?? 0;
+  const age = t.poolAgeHours ?? 999;
+  return [
+    {
+      key: 'mint', label: 'Mint control',
+      points: (t.mintAuthority ? 25 : 0) + (t.freezeAuthority ? 20 : 0),
+      status: t.mintAuthority || t.freezeAuthority ? 'risk' : 'ok',
+      detail: t.mintAuthority && t.freezeAuthority
+        ? 'Mint + freeze authority active'
+        : t.mintAuthority ? 'Mint authority active'
+        : t.freezeAuthority ? 'Freeze authority active'
+        : 'Mint + freeze revoked',
+    },
+    {
+      key: 'liquidity', label: 'Liquidity',
+      points: liq < 10000 ? 25 : liq < 50000 ? 10 : 0,
+      status: liq < 10000 ? 'risk' : liq < 50000 ? 'warn' : 'ok',
+      detail: liq < 10000 ? 'Under $10k in pool' : liq < 50000 ? 'Under $50k in pool' : 'Deep enough to exit',
+    },
+    {
+      key: 'holders', label: 'Holder spread',
+      points: top10 > 50 ? 20 : top10 > 30 ? 10 : 0,
+      status: top10 > 50 ? 'risk' : top10 > 30 ? 'warn' : 'ok',
+      detail: `Top 10 hold ${top10}%`,
+    },
+    {
+      key: 'poolAge', label: 'Pool age',
+      points: age < 1 ? 15 : age < 24 ? 5 : 0,
+      status: age < 1 ? 'risk' : age < 24 ? 'warn' : 'ok',
+      detail: age < 1 ? 'Under 1 hour old' : age < 24 ? 'Under 24 hours old' : 'Established pool',
+    },
+  ];
+}
+
 export function isSolanaAddress(s) {
   return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test((s || '').trim());
 }
