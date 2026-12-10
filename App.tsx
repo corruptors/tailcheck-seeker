@@ -104,7 +104,7 @@ function Spring({ children, style, onPress, wrapStyle }: any) {
   );
 }
 
-/** Segmented score ring: 48 ticks light up in sequence, count-up in the middle. */
+/** Smooth thick gradient arc ring, count-up in the middle. */
 function ScoreRing({ score, color }: { score: number; color: string }) {
   const anim = useRef(new Animated.Value(0)).current;
   const [shown, setShown] = useState(0);
@@ -117,32 +117,52 @@ function ScoreRing({ score, color }: { score: number; color: string }) {
     return () => anim.removeListener(id);
   }, [score]);
 
-  const TICKS = 48, R = 74;
-  const lit = Math.round((shown / 100) * TICKS);
+  const DOTS = 160, R = 82, D = 15;
+  const lit = Math.round((shown / 100) * DOTS);
   return (
     <View style={s.ringWrap}>
-      {Array.from({ length: TICKS }).map((_, i) => {
-        const a = (i / TICKS) * Math.PI * 2 - Math.PI / 2;
+      {Array.from({ length: DOTS }).map((_, i) => {
+        const a = (i / DOTS) * Math.PI * 2 - Math.PI / 2;
         const on = i < lit;
         return (
           <View
             key={i}
-            style={[
-              s.tick,
-              {
-                left: 90 + Math.cos(a) * R - 2,
-                top: 90 + Math.sin(a) * R - 7,
-                transform: [{ rotate: `${(a * 180) / Math.PI + 90}deg` }],
-                backgroundColor: on ? gradColor(i / (TICKS - 1)) : 'rgba(255,255,255,0.08)',
-                opacity: on ? 0.45 + 0.55 * (i / Math.max(lit, 1)) : 1,
-              },
-            ]}
+            style={{
+              position: 'absolute',
+              width: D, height: D, borderRadius: D / 2,
+              left: 100 + Math.cos(a) * R - D / 2,
+              top: 100 + Math.sin(a) * R - D / 2,
+              backgroundColor: on ? gradColor(lit <= 1 ? 0 : i / (lit - 1)) : 'rgba(255,255,255,0.07)',
+            }}
           />
         );
       })}
       <View style={s.ringCenter}>
         <Text style={[s.ringScore, { color }]}>{shown}</Text>
-        <Text style={s.ringOf}>/ 100</Text>
+        <Text style={s.ringOf}>out of 100</Text>
+      </View>
+    </View>
+  );
+}
+
+/** Gradient progress bar: purple -> blue -> green, or purple -> orange when warning. */
+function GradientBar({ pct, warn }: { pct: number; warn?: boolean }) {
+  const stops: [number, number, number][] = warn
+    ? [[168, 85, 247], [245, 158, 11]]
+    : GRAD;
+  const col = (f: number) => {
+    const x = Math.max(0, Math.min(1, f)) * (stops.length - 1);
+    const i = Math.min(stops.length - 2, Math.floor(x));
+    const k = x - i;
+    const c = stops[i].map((v, j) => Math.round(v + (stops[i + 1][j] - v) * k));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  };
+  return (
+    <View style={s.barTrack}>
+      <View style={{ width: `${Math.max(2, Math.min(100, pct))}%`, height: '100%', borderRadius: 99, overflow: 'hidden', flexDirection: 'row' }}>
+        {Array.from({ length: 24 }).map((_, i) => (
+          <View key={i} style={{ flex: 1, backgroundColor: col(i / 23) }} />
+        ))}
       </View>
     </View>
   );
@@ -236,7 +256,7 @@ function infoFor(key: InfoKey, r: TokenReport): Info {
       };
     case 'holders':
       return {
-        title: 'Top-10 holders',
+        title: 'Top 10 holders',
         level: top10 == null ? 'neutral' : top10 > 50 ? 'risk' : top10 > 30 ? 'warn' : 'ok',
         status: top10 == null
           ? 'Holder concentration is not reported for this token.'
@@ -292,8 +312,8 @@ function Sparkline({ seed, color }: { seed: string; color: string }) {
   return (
     <View style={s.sparkWrap}>
       <View style={s.sparkHead}>
-        <Text style={s.tileLabel}>24H PRICE · SAMPLE</Text>
-        <Text style={[s.sparkUp, { color }]}>▲ sample</Text>
+        <Text style={s.tileLabel}>24h price (sample)</Text>
+        
       </View>
       <View style={s.sparkBox}>
         {pts.slice(1).map((pt, i) => {
@@ -480,18 +500,18 @@ export default function App() {
                   setWatchlist((w) => watching ? w.filter((x) => x.address !== report.address) : [report, ...w])}>
                   <Text style={[s.starText, watching && { color: '#22e6a1' }]}>{watching ? '★' : '☆'}</Text>
                 </Spring>
-                <View style={[s.badge, { backgroundColor: t.soft, borderColor: t.main }]}>
-                  <Text style={[s.badgeText, { color: t.main }]}>{t.label}</Text>
-                </View>
               </View>
               {report.demo && <Text style={s.demo}>Demo data — add a CoinGecko API key for live results</Text>}
 
               <ScoreRing score={scored.score} color={t.main} />
-              <Text style={s.outOf}>out of 100</Text>
               <Text style={[s.verdict, { color: t.main }]}>
                 {scored.score >= 75 ? 'Looks safe' : scored.verdict}
               </Text>
-              <Text style={s.sym}>${report.symbol} · {fmtPrice(report.priceUsd)}</Text>
+              <Text style={s.verdictSub}>
+                {scored.score >= 75
+                  ? 'No major red flags found. Still size your trade carefully.'
+                  : scored.flags[0] ?? 'Check the breakdown below before buying.'}
+              </Text>
               <Sparkline seed={report.address} color={t.main} />
 
               <View style={s.grid}>
@@ -499,7 +519,7 @@ export default function App() {
                   ['price', 'Price', fmtPrice(report.priceUsd)],
                   ['liquidity', 'Liquidity', fmtUsd(report.liquidityUsd)],
                   ['volume', '24h volume', fmtUsd(report.volume24hUsd)],
-                  ['holders', 'Top-10 holders', report.top10HolderPct == null ? '—' : `${report.top10HolderPct}%`],
+                  ['holders', 'Top 10 holders', report.top10HolderPct == null ? '—' : `${report.top10HolderPct}%`],
                 ] as [InfoKey, string, string][]).map(([key, k, v]) => (
                   <Spring key={key} wrapStyle={s.tileWrap} style={s.tile} onPress={() => setInfoKey(key)}>
                     <View style={s.tileHead}>
@@ -511,39 +531,47 @@ export default function App() {
                 ))}
               </View>
 
-              <Text style={s.breakTitle}>Score breakdown <Text style={s.breakHint}>· tap a row</Text></Text>
-              {breakdownToken(report).map((row: any) => {
-                const lv = LEVEL[row.status as 'ok' | 'warn' | 'risk'];
-                const barColor = row.status === 'ok' ? '#22e6a1' : row.status === 'warn' ? '#f59e0b' : '#ff5c7a';
-                return (
-                  <Spring key={row.key} style={s.breakRow} onPress={() => setInfoKey(row.key as InfoKey)}>
-                    <View style={{ flex: 1 }}>
-                      <View style={s.breakTop}>
-                        <Text style={s.breakLabel}>{row.label}</Text>
-                        <Text style={[s.breakPoints, { color: barColor }]}>{row.factorScore}</Text>
+              <Text style={s.breakTitle}>Score breakdown <Text style={s.breakHint}>tap a row to learn more</Text></Text>
+              <View style={s.breakCard}>
+                {breakdownToken(report).map((row: any, idx: number, arr: any[]) => {
+                  const barColor = row.status === 'ok' ? '#22e6a1' : row.status === 'warn' ? '#f59e0b' : '#ff5c7a';
+                  return (
+                    <Spring
+                      key={row.key}
+                      style={[s.breakRow, idx < arr.length - 1 && s.breakRowDivider]}
+                      onPress={() => setInfoKey(row.key as InfoKey)}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <View style={s.breakTop}>
+                          <Text style={s.breakLabel}>{row.label}</Text>
+                          <View style={s.breakScoreWrap}>
+                            <Text style={[s.breakPoints, { color: barColor }]}>{row.factorScore}</Text>
+                            <View style={s.infoIcon}><Text style={s.infoIconText}>i</Text></View>
+                          </View>
+                        </View>
+                        <GradientBar pct={row.factorScore} warn={row.status !== 'ok'} />
                       </View>
-                      <View style={s.barTrack}>
-                        <View style={[s.barFill, { width: `${row.factorScore}%`, backgroundColor: barColor }]} />
-                      </View>
-                      <Text style={s.breakDetail}>{row.detail}{row.points ? ` · −${row.points} pts` : ''}</Text>
-                    </View>
-                    <View style={s.infoIcon}><Text style={s.infoIconText}>i</Text></View>
-                  </Spring>
-                );
-              })}
+                    </Spring>
+                  );
+                })}
+              </View>
 
               <Text style={s.breakTitle}>What we found</Text>
-              {findingsFor(report, scored.flags).map((f, i) => (
-                <View key={i} style={[s.flagRow, { borderColor: f.tone === 'ok' ? 'rgba(34,230,161,0.35)' : f.tone === 'warn' ? 'rgba(245,158,11,0.40)' : 'rgba(255,92,122,0.40)' }]}>
-                  <Text style={[s.flagIcon, { color: f.tone === 'ok' ? '#22e6a1' : f.tone === 'warn' ? '#f59e0b' : '#ff5c7a' }]}>
-                    {f.tone === 'ok' ? '✓' : '⚠'}
-                  </Text>
-                  <View style={{ flex: 1 }}>
-                    <Text style={s.findTitle}>{f.title}</Text>
-                    <Text style={s.flagText}>{f.body}</Text>
+              {findingsFor(report, scored.flags).map((f, i) => {
+                const c = f.tone === 'ok' ? '#22e6a1' : f.tone === 'warn' ? '#f59e0b' : '#ff5c7a';
+                return (
+                  <View key={i} style={s.flagRow}>
+                    <View style={[s.flagAccent, { backgroundColor: c }]} />
+                    <View style={[s.flagIconBox, { backgroundColor: f.tone === 'ok' ? 'rgba(34,230,161,0.14)' : f.tone === 'warn' ? 'rgba(245,158,11,0.14)' : 'rgba(255,92,122,0.14)' }]}>
+                      <Text style={[s.flagIcon, { color: c }]}>{f.tone === 'ok' ? '✓' : '!'}</Text>
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.findTitle}>{f.title}</Text>
+                      <Text style={s.flagText}>{f.body}</Text>
+                    </View>
                   </View>
-                </View>
-              ))}
+                );
+              })}
 
               <View style={s.row}>
                 <Spring
@@ -571,7 +599,7 @@ export default function App() {
           </Rise>
         )}
 
-        {(tab === 'watchlist' || watchlist.length > 0) && (
+        {tab === 'watchlist' && (
           <Rise delay={60}>
             <Text style={s.section}>Watchlist</Text>
             {watchlist.length === 0 && (
@@ -627,19 +655,19 @@ export default function App() {
 }
 
 const glass = {
-  backgroundColor: 'rgba(19,19,34,0.78)',
+  backgroundColor: '#0b0b13',
   borderWidth: 1,
-  borderColor: 'rgba(167,139,250,0.20)',
+  borderColor: 'rgba(255,255,255,0.08)',
   borderRadius: 24,
 } as const;
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#030309' },
+  root: { flex: 1, backgroundColor: '#050508' },
   orb: { position: 'absolute', borderRadius: 999 },
-  orbA: { width: 360, height: 520, top: -80, left: -190, backgroundColor: 'rgba(124,58,237,0.30)' },
-  orbB: { width: 360, height: 520, top: -60, right: -190, backgroundColor: 'rgba(16,185,129,0.24)' },
-  orbC: { width: 300, height: 300, top: 260, alignSelf: 'center', backgroundColor: 'rgba(59,130,246,0.10)' },
-  pad: { padding: 22, paddingTop: 56, paddingBottom: 130 },
+  orbA: { width: 340, height: 520, top: -140, left: -240, backgroundColor: 'rgba(124,58,237,0.10)' },
+  orbB: { width: 340, height: 520, top: -140, right: -240, backgroundColor: 'rgba(16,185,129,0.08)' },
+  orbC: { width: 300, height: 300, top: 300, alignSelf: 'center', backgroundColor: 'rgba(59,130,246,0.04)' },
+  pad: { padding: 20, paddingTop: 52, paddingBottom: 130 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   logo: {
     width: 56, height: 56, alignItems: 'center', justifyContent: 'center',
@@ -649,17 +677,17 @@ const s = StyleSheet.create({
   logoBar: { height: 5, borderRadius: 3, backgroundColor: '#05050c' },
   title: { color: '#ffffff', fontSize: 29, fontWeight: '900', letterSpacing: -0.5 },
   tagline: { color: '#9a9aad', fontSize: 13, fontWeight: '500', marginTop: 2 },
-  headline: { color: '#ffffff', fontSize: 33, lineHeight: 41, fontWeight: '900', letterSpacing: -1, marginTop: 34 },
+  headline: { color: '#ffffff', fontSize: 30, lineHeight: 41, fontWeight: '900', letterSpacing: -1, marginTop: 34 },
   inputRow: {
     flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 34,
-    backgroundColor: 'rgba(17,17,30,0.92)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.22)',
+    backgroundColor: '#101018', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)',
     borderRadius: 24, padding: 8, paddingLeft: 18,
   },
   checkBtn: { paddingHorizontal: 28, paddingVertical: 17, alignItems: 'center', justifyContent: 'center' },
   chipRow: { flexDirection: 'row', gap: 10, marginTop: 16, paddingRight: 8 },
   readOnly: {
     flexDirection: 'row', gap: 13, alignItems: 'flex-start', marginTop: 20,
-    backgroundColor: 'rgba(76,29,149,0.28)', borderWidth: 1, borderColor: 'rgba(52,211,153,0.35)',
+    backgroundColor: 'rgba(124,58,237,0.09)', borderWidth: 1, borderColor: 'rgba(52,211,153,0.16)',
     borderRadius: 22, padding: 18,
   },
   lockIcon: { fontSize: 19, marginTop: 1 },
@@ -667,7 +695,7 @@ const s = StyleSheet.create({
   readOnlyBold: { color: '#ffffff', fontWeight: '800' },
   bottomNav: {
     position: 'absolute', left: 28, right: 28, bottom: 26, flexDirection: 'row', gap: 6,
-    backgroundColor: 'rgba(16,16,28,0.96)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.25)',
+    backgroundColor: 'rgba(14,14,20,0.97)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)',
     borderRadius: 999, padding: 6,
     shadowColor: '#000000', shadowOpacity: 0.6, shadowRadius: 24, elevation: 12,
   },
@@ -678,7 +706,7 @@ const s = StyleSheet.create({
   livePill: {
     marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6,
     borderRadius: 999,
-    backgroundColor: 'rgba(17,17,30,0.92)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.25)',
+    backgroundColor: '#101018', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)',
     paddingHorizontal: 14, paddingVertical: 9,
   },
   liveDot: { width: 9, height: 9, borderRadius: 99, backgroundColor: '#22e6a1' },
@@ -695,7 +723,7 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
   chip: {
     borderRadius: 999, paddingHorizontal: 16, paddingVertical: 12,
-    backgroundColor: 'rgba(17,17,30,0.92)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.28)',
+    backgroundColor: '#101018', borderWidth: 1, borderColor: 'rgba(255,255,255,0.09)',
   },
   chipInner: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   avatar: {
@@ -706,59 +734,61 @@ const s = StyleSheet.create({
   chipText: { color: '#ffffff', fontSize: 14, fontWeight: '800' },
   chipTag: { color: '#9a9aad', fontWeight: '500', fontSize: 14 },
   error: { color: '#ff5c7a', marginTop: 16, fontSize: 14 },
-  card: { ...glass, padding: 20, marginTop: 20 },
+  card: { ...glass, borderRadius: 28, padding: 20, marginTop: 22 },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   name: { color: '#ffffff', fontSize: 24, fontWeight: '900', letterSpacing: -0.4 },
   nameSym: { color: '#9a9aad', fontSize: 18, fontWeight: '700' },
   starBtn: {
     width: 42, height: 42, borderRadius: 14, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(17,17,30,0.92)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.30)',
+    backgroundColor: '#101018', borderWidth: 1, borderColor: 'rgba(245,158,11,0.45)',
   },
   starText: { color: '#d6d6e2', fontSize: 20 },
   outOf: { color: '#9a9aad', textAlign: 'center', fontSize: 13, marginTop: 12 },
-  sparkWrap: { marginTop: 18, borderRadius: 16, padding: 14, backgroundColor: 'rgba(10,10,22,0.72)', borderWidth: 1, borderColor: 'rgba(167,139,250,0.18)' },
+  sparkWrap: { marginTop: 18, borderRadius: 16, padding: 14, backgroundColor: 'rgba(255,255,255,0.03)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)' },
   sparkHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   sparkUp: { fontSize: 12, fontWeight: '800' },
   sparkBox: { height: 84, marginTop: 6 },
   sparkDot: { position: 'absolute', width: 9, height: 9, borderRadius: 99 },
   breakTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  barTrack: { height: 8, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.08)', marginTop: 9, overflow: 'hidden' },
+  barTrack: { height: 7, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.08)', marginTop: 9, overflow: 'hidden' },
   barFill: { height: '100%', borderRadius: 99 },
   findTitle: { color: '#ffffff', fontSize: 15, fontWeight: '800', marginBottom: 3 },
   addr: { color: '#9a9aad', fontSize: 12, marginTop: 3 },
   badge: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 11, paddingVertical: 5 },
   badgeText: { fontSize: 10, fontWeight: '900', letterSpacing: 1.6 },
   demo: { color: '#ffb84d', marginTop: 8, fontSize: 12 },
-  ringWrap: { width: 180, height: 180, alignSelf: 'center', marginTop: 18, transform: [{ scale: 1.12 }] },
-  tick: { position: 'absolute', width: 4, height: 14, borderRadius: 99 },
-  ringCenter: { position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', flexDirection: 'row' },
-  ringScore: { fontSize: 56, fontWeight: '900', letterSpacing: -2 },
-  ringOf: { color: '#9a9aad', fontSize: 15, fontWeight: '700', marginLeft: 4, marginTop: 22 },
-  verdict: { textAlign: 'center', fontSize: 20, fontWeight: '900', marginTop: 2 },
+  ringWrap: { width: 200, height: 200, alignSelf: 'center', marginTop: 20 },
+  ringCenter: { position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' },
+  ringScore: { fontSize: 64, fontWeight: '900', letterSpacing: -2, lineHeight: 68 },
+  ringOf: { color: '#9a9aad', fontSize: 13, fontWeight: '500', marginTop: 2 },
+  verdict: { textAlign: 'center', fontSize: 26, fontWeight: '900', marginTop: 14, letterSpacing: -0.5 },
   sym: { color: '#a7a7b8', textAlign: 'center', fontSize: 13, marginTop: 4 },
+  verdictSub: { color: '#9a9aad', textAlign: 'center', fontSize: 14, lineHeight: 20, marginTop: 8, paddingHorizontal: 12 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 18 },
   tileWrap: { width: '47.5%' },
   tile: {
     width: '100%', borderRadius: 16, padding: 14,
-    backgroundColor: 'rgba(10,10,22,0.72)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'rgba(255,255,255,0.03)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.07)',
   },
   tileHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  tileLabel: { color: '#9a9aad', fontSize: 10, fontWeight: '800', letterSpacing: 1.6, textTransform: 'uppercase', flex: 1 },
-  tileValue: { color: '#ffffff', fontSize: 19, fontWeight: '800', marginTop: 5 },
+  tileLabel: { color: '#9a9aad', fontSize: 13, fontWeight: '500', flex: 1 },
+  tileValue: { color: '#ffffff', fontSize: 20, fontWeight: '800', marginTop: 6, letterSpacing: -0.3 },
   infoIcon: {
     width: 18, height: 18, borderRadius: 99, alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: 'rgba(196,181,253,0.55)', backgroundColor: 'rgba(124,58,237,0.18)',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'transparent',
   },
-  infoIconText: { color: '#c4b5fd', fontSize: 11, fontWeight: '900', fontStyle: 'italic', lineHeight: 13 },
-  breakTitle: { color: '#ffffff', fontSize: 15, fontWeight: '900', marginTop: 20, marginBottom: 10 },
-  breakHint: { color: '#9a9aad', fontSize: 12, fontWeight: '600' },
-  breakRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 8,
-    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', borderRadius: 14, padding: 13,
-    backgroundColor: 'rgba(10,10,22,0.66)',
+  infoIconText: { color: '#9a9aad', fontSize: 11, fontWeight: '900', fontStyle: 'italic', lineHeight: 13 },
+  breakTitle: { color: '#ffffff', fontSize: 17, fontWeight: '800', marginTop: 24, marginBottom: 12, letterSpacing: -0.3 },
+  breakHint: { color: '#9a9aad', fontSize: 13, fontWeight: '500' },
+  breakCard: {
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', borderRadius: 20,
+    paddingHorizontal: 18, paddingVertical: 6, backgroundColor: 'rgba(255,255,255,0.02)',
   },
+  breakRow: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 14 },
+  breakRowDivider: { borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.06)' },
+  breakScoreWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 9, height: 9, borderRadius: 99 },
-  breakLabel: { color: '#ffffff', fontSize: 14, fontWeight: '800' },
+  breakLabel: { color: '#d6d6e2', fontSize: 14, fontWeight: '500' },
   breakDetail: { color: '#a7a7b8', fontSize: 12, marginTop: 2 },
   breakPoints: { fontSize: 15, fontWeight: '900' },
   backdrop: { flex: 1, backgroundColor: 'rgba(3,3,12,0.78)', justifyContent: 'flex-end' },
@@ -777,10 +807,10 @@ const s = StyleSheet.create({
   gotIt: { paddingVertical: 16, alignItems: 'center', justifyContent: 'center' },
   flagRow: {
     flexDirection: 'row', gap: 11, alignItems: 'flex-start', marginTop: 10,
-    borderWidth: 1, borderColor: 'rgba(167,139,250,0.20)', borderRadius: 14, padding: 13,
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', borderRadius: 14, padding: 13,
     backgroundColor: 'rgba(10,10,22,0.66)',
   },
-  flagIcon: { fontSize: 14, fontWeight: '900', marginTop: 1 },
+  flagIcon: { fontSize: 15, fontWeight: '900' },
   flagText: { color: '#e8e8f2', fontSize: 14, lineHeight: 20, flex: 1 },
   action: {
     flex: 1, alignItems: 'center', borderRadius: 14, paddingVertical: 13,
