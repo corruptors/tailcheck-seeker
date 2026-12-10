@@ -22,9 +22,16 @@ export function breakdownToken(t) {
   const liq = t.liquidityUsd ?? 0;
   const top10 = t.top10HolderPct ?? 0;
   const age = t.poolAgeHours ?? 999;
+  // 0-100 factor bars for the breakdown UI (display only; deductions above
+  // remain the scoring source of truth).
+  const clamp = (n) => Math.max(4, Math.min(98, Math.round(n)));
+  const mintScore = t.mintAuthority || t.freezeAuthority ? 18 : 86;
+  const liqScore = clamp(18 + Math.log10(Math.max(liq, 1)) * 9.9);
+  const holderScore = clamp(100 - top10 * 1.96);
+  const ageScore = clamp(22 + Math.log10(Math.max(age, 1)) * 17.2);
   return [
     {
-      key: 'mint', label: 'Mint control',
+      key: 'mint', factorScore: mintScore, label: 'Mint control',
       points: (t.mintAuthority ? 25 : 0) + (t.freezeAuthority ? 20 : 0),
       status: t.mintAuthority || t.freezeAuthority ? 'risk' : 'ok',
       detail: t.mintAuthority && t.freezeAuthority
@@ -34,19 +41,19 @@ export function breakdownToken(t) {
         : 'Mint + freeze revoked',
     },
     {
-      key: 'liquidity', label: 'Liquidity',
+      key: 'liquidity', factorScore: liqScore, label: 'Liquidity',
       points: liq < 10000 ? 25 : liq < 50000 ? 10 : 0,
       status: liq < 10000 ? 'risk' : liq < 50000 ? 'warn' : 'ok',
       detail: liq < 10000 ? 'Under $10k in pool' : liq < 50000 ? 'Under $50k in pool' : 'Deep enough to exit',
     },
     {
-      key: 'holders', label: 'Holder spread',
+      key: 'holders', factorScore: holderScore, label: 'Holder spread',
       points: top10 > 50 ? 20 : top10 > 30 ? 10 : 0,
       status: top10 > 50 ? 'risk' : top10 > 30 ? 'warn' : 'ok',
       detail: `Top 10 hold ${top10}%`,
     },
     {
-      key: 'poolAge', label: 'Pool age',
+      key: 'poolAge', factorScore: ageScore, label: 'Pool age',
       points: age < 1 ? 15 : age < 24 ? 5 : 0,
       status: age < 1 ? 'risk' : age < 24 ? 'warn' : 'ok',
       detail: age < 1 ? 'Under 1 hour old' : age < 24 ? 'Under 24 hours old' : 'Established pool',
