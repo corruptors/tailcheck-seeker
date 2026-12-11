@@ -606,7 +606,7 @@ export default function App() {
   useEffect(() => {
     if (tab !== 'tokens' || listLive) return;
     setListBusy(true);
-    fetchTokenList().then((rows) => { setTokenList(rows); setListLive(true); })
+    fetchTokenList().then((rows) => { setTokenList(rows); setListLive(rows.every((r) => !r.demo)); })
       .catch(() => {}).finally(() => setListBusy(false));
   }, [tab]);
 
@@ -709,7 +709,7 @@ export default function App() {
                   <StarIcon color={watching ? '#14F195' : '#EEF1F7'} size={20} filled={watching} />
                 </Spring>
               </View>
-              {report.demo && <Text style={s.demo}>Snapshot data — live CoinGecko refresh unavailable right now</Text>}
+              {report.demo && <Text style={s.demo}>Snapshot data — live refresh unavailable{report.diag ? ` (${report.diag})` : ''}</Text>}
 
               <ScoreRing score={scored.score} color={t.main} />
               <Text style={[s.verdict, { color: t.main }]}>
@@ -832,6 +832,7 @@ export default function App() {
               ))}
             </ScrollView>
             {listBusy && <Text style={s.listNote}>Refreshing live CoinGecko data…</Text>}
+            {!listBusy && tokenList.some((t) => t.demo) && <Text style={s.demo}>{tokenList.filter((t) => !t.demo).length}/34 live · {tokenList.filter((t) => t.demo).length} snapshot — reopen Tokens to retry</Text>}
             {!listBusy && tokenList
               .filter((t) => (cat === 'All' || t.category === cat) &&
                 (`${t.name} ${t.symbol}`.toLowerCase().includes(query.trim().toLowerCase())))
