@@ -591,7 +591,7 @@ async function getJsonDiag(url: string): Promise<Diag> {
       const timer = setTimeout(() => ctrl.abort(), 12000);
       // DexScreener 403s requests without a UA (verified); Android fetch
       // normally sends okhttp UA, but set one explicitly for all sources.
-      const res = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'TailCheck/1.0.10 (Android; Solana Seeker)' }, signal: ctrl.signal });
+      const res = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'TailCheck/1.0.11 (Android; Solana Seeker)' }, signal: ctrl.signal });
       clearTimeout(timer);
       if (res.ok) return { json: await res.json(), err: '' };
       err = `HTTP ${res.status}`;
