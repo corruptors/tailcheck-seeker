@@ -9,19 +9,21 @@ Built for the **Long Tail hackathon (CoinGecko API × Superteam), Seeker Mobile 
 ## How CoinGecko API is used
 - `GET /onchain/networks/solana/tokens/{address}/info` — token identity, logo (`image_url`), price, security fields (mint/freeze authority, holder concentration, honeypot).
 - `GET /onchain/networks/solana/tokens/{address}/pools` — top pool liquidity (reserve USD), 24h volume, pool creation time.
-- Analyst plan key via `EXPO_PUBLIC_COINGECKO_API_KEY` (see `.env.example`). Without a key the app runs on clearly-labelled demo data so the full flow is reviewable.
-- Endpoints verified live against the Analyst plan on 10 Dec 2026 (ping, token info and token pools all HTTP 200 on Solana USDC). Security fields arrive as `yes`/`no`/`unknown` strings, pools are sorted by reserve client-side, holder concentration reads `holders.distribution_percentage.top_10`.
+- Live data via CoinGecko's public GeckoTerminal onchain API, or an optional backend proxy (`EXPO_PUBLIC_COINGECKO_PROXY_URL`, see `.env.example`) that injects an Analyst key server-side. **No API key is bundled in the app/APK or committed to this repo.** If live data is unavailable, a bundled real-data snapshot is shown and labelled as a snapshot.
+- Live multi-token fetch verified 34/34 curated Solana tokens (major, stable, 15 memecoins, 7 staking/LST incl. stSOL, DeFi). Security fields arrive as `yes`/`no`/`unknown` strings, pools are sorted by reserve client-side, holder concentration reads `holders.distribution_percentage.top_10`.
 - CoinGecko attribution is shown in-app ("Data by CoinGecko").
 
 ## How Solana is used
 - Every lookup is a Solana mainnet token (network id `solana`); addresses are validated as Solana base58 mints.
-- Mobile Wallet Adapter packages are included for Seeker wallet connect (Seed Vault via MWA); the check flow itself is read-only and needs no signature — by design, a safety tool should never ask for one before a buy.
+- Mobile Wallet Adapter / Seeker Connect: connect + sign-message proof of ownership from the header or Wallet tab (verified on a physical Seeker, cashbags.skr). The check flow itself is read-only and never sends a transaction.
+- Wallet tab shows live holdings after connect: SOL plus SPL / Token-2022 balances via Solana mainnet RPC, total USD value, SKR balance, Sign and Disconnect.
+- Four tabs: Check, Tokens (34 curated tokens with search + category filters), Watchlist, Wallet. QR scan, Random Long-tail shuffle, real coin logos, Bricolage Grotesque, original TailCheck palette (#08070D, #9945FF → #14F195).
 - Android package `com.damaidarmawan.tailcheck`, ready for the Solana dApp Store.
 
 ## Run it
 ```bash
 npm install
-cp .env.example .env   # add your CoinGecko Analyst key (optional; demo mode works without)
+cp .env.example .env   # optional proxy URL only — never put an API key in the app
 npm run android        # development build (MWA needs native modules — not Expo Go)
 npm test               # scoring-logic unit tests (node --test)
 ```
@@ -32,8 +34,15 @@ Pure, unit-tested logic in `src/verdict.mjs`: starts at 100, deducts for active 
 ## Screenshots
 | Home | Clean verdict | High-risk verdict | Info panel |
 |---|---|---|---|
-| ![Home](docs/screenshots/home.png) | ![Clean verdict](docs/screenshots/verdict-clean.png) | ![High-risk verdict](docs/screenshots/verdict-high-risk.png) | ![Info panel](docs/screenshots/info-panel.png) |
+| ![Home](docs/screenshots/home.png) | ![Tokens](docs/screenshots/tokens.png) | ![Clean verdict](docs/screenshots/verdict-clean.png) | ![High-risk verdict](docs/screenshots/verdict-high-risk.png) | ![Info panel](docs/screenshots/info-panel.png) |
 
-_UI rendered from the app's exact styles in demo mode (labelled in-app); live mode uses the CoinGecko Analyst key._
+_Final APK v1.0.8 (versionCode 9) verified on a physical Solana Seeker: connect + sign, live token data, holdings._
 
 Not financial advice. Independent project, not affiliated with CoinGecko, Superteam, or Solana Mobile.
+
+## Seeker / dApp Store readiness
+- Native Android (Expo/React Native), package `com.damaidarmawan.tailcheck`, arm64 APK for Solana Seeker.
+- Mobile Wallet Adapter (Seeker Connect): optional connect + sign-message proof; checks are read-only and never send a transaction.
+- CoinGecko data: public GeckoTerminal onchain API, or a backend proxy (`EXPO_PUBLIC_COINGECKO_PROXY_URL`) that injects the Analyst key server-side. **No API key is bundled in the APK.**
+- QR scan for token addresses, SKR (Seeker token) featured, CoinGecko attribution in-app.
+- Icon, adaptive icon and splash included; listing copy in SUBMISSION-TEXT.md.

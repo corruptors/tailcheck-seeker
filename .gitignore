@@ -3,3 +3,10 @@ node_modules/
 .env
 dist/
 *.log
+.demo-scratch/
+android/app/build/
+android/build/
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/app/debug.keystore

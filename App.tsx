@@ -4,15 +4,20 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
-import Svg, { Circle, Defs, Line, LinearGradient as SvgGradient, Path, Stop, Text as SvgText } from 'react-native-svg';
-import { fetchTokenReport, TokenReport } from './src/coingecko';
+import Svg, { Circle, Defs, Line, LinearGradient as SvgGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
+import { fetchTokenReport, fetchTokenList, CURATED_TOKENS, TokenReport, TokenListItem } from './src/coingecko';
+import { connectAndSign, signTestMessage, disconnectWallet, fetchSkrBalance, fetchHoldings, type Holding } from './src/wallet';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import * as Haptics from 'expo-haptics';
 // @ts-ignore plain-JS scoring module, unit-tested with node --test
 import { scoreToken, breakdownToken, isSolanaAddress } from './src/verdict.mjs';
 
 const SAMPLES = [
-  { label: 'USDC', tag: 'stablecoin', addr: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', imageUrl: 'https://coin-images.coingecko.com/coins/images/6319/large/USDC.png' },
-  { label: 'BONK', tag: 'memecoin', addr: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', imageUrl: 'https://coin-images.coingecko.com/coins/images/28600/large/bonk.jpg' },
-  { label: 'Random', tag: 'long-tail', addr: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', imageUrl: null },
+  { label: 'SOL', tag: 'Native', addr: 'So11111111111111111111111111111111111111112', imageUrl: 'https://coin-images.coingecko.com/coins/images/21629/large/solana.jpg' },
+  { label: 'USDC', tag: 'Stablecoin', addr: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', imageUrl: 'https://coin-images.coingecko.com/coins/images/6319/large/USDC.png' },
+  { label: 'BONK', tag: 'Memecoin', addr: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', imageUrl: 'https://coin-images.coingecko.com/coins/images/28600/large/bonk.jpg' },
+  { label: 'SKR', tag: 'Seeker', addr: 'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3', imageUrl: 'https://coin-images.coingecko.com/coins/images/70974/large/seeker-logo.jpg' },
+  { label: 'Random', tag: 'Long-tail', addr: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU', imageUrl: null },
 ];
 
 /** Bundled Bricolage Grotesque — exact font from the Claude TailCheck artifact. */
@@ -54,15 +59,34 @@ function gradColor(f: number) {
   const c = GRAD[i].map((v, j) => Math.round(v + (GRAD[i + 1][j] - v) * k));
   return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
-/** Horizontal purple-blue-green gradient built from clipped strips (no native dep). */
+let gradSeq = 0;
+/** Horizontal purple-blue-green gradient. SVG is sized from onLayout in
+ * explicit pixels with a unique gradient id per instance — percentage-sized
+ * absolute SVGs and shared ids clip/mis-measure on Android. */
 function Gradient({ style, children, radius = 16 }: any) {
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const idRef = useRef(`tcGrad${++gradSeq}`);
+  const id = idRef.current;
   return (
-    <View style={[{ borderRadius: radius, overflow: 'hidden' }, style]}>
-      <View style={{ position: 'absolute', inset: 0, flexDirection: 'row' }}>
-        {Array.from({ length: 28 }).map((_, i) => (
-          <View key={i} style={{ flex: 1, backgroundColor: gradColor(i / 27) }} />
-        ))}
-      </View>
+    <View
+      style={[{ borderRadius: radius, overflow: 'hidden', backgroundColor: '#19B5FE' }, style]}
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        if (Math.abs(width - box.w) > 0.5 || Math.abs(height - box.h) > 0.5) setBox({ w: width, h: height });
+      }}
+    >
+      {box.w > 0 && box.h > 0 && (
+        <Svg style={{ position: 'absolute', left: 0, top: 0 }} width={box.w} height={box.h} viewBox={`0 0 ${box.w} ${box.h}`} preserveAspectRatio="none">
+          <Defs>
+            <SvgGradient id={id} x1="0" y1="0" x2="1" y2="0">
+              <Stop offset="0" stopColor="#9945FF" />
+              <Stop offset="0.55" stopColor="#19B5FE" />
+              <Stop offset="1" stopColor="#14F195" />
+            </SvgGradient>
+          </Defs>
+          <Rect x="0" y="0" width={box.w} height={box.h} fill={`url(#${id})`} />
+        </Svg>
+      )}
       {children}
     </View>
   );
@@ -91,9 +115,9 @@ function LogoMark() {
 }
 
 const fmtUsd = (n: number | null) =>
-  n == null ? '—' : n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `$${(n / 1_000).toFixed(1)}k` : `$${n.toFixed(2)}`;
+  n == null ? '—' : n >= 1_000_000_000 ? `$${(n / 1_000_000_000).toFixed(1)}B` : n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `$${(n / 1_000).toFixed(1)}k` : `$${n.toFixed(2)}`;
 const fmtPrice = (n: number | null) =>
-  n == null ? '—' : n >= 1 ? `$${n.toFixed(2)}` : `$${n.toPrecision(2)}`;
+  n == null ? '—' : n >= 1 ? `$${n.toFixed(2)}` : n >= 0.01 ? `$${n.toFixed(3)}` : `$${n.toFixed(8).replace(/0+$/, '')}`;
 
 type Scored = { score: number; verdict: string; flags: string[] };
 const tone = (score: number) =>
@@ -103,13 +127,74 @@ const tone = (score: number) =>
       ? { main: '#FFC24B', soft: 'rgba(255,194,75,0.14)', label: 'CAUTION' }
       : { main: '#FF5C7A', soft: 'rgba(255,92,122,0.14)', label: 'HIGH RISK' };
 
+
+/** Proper wallet (dompet) icon: rounded body, flap, card slot + clasp dot. */
+function WalletIcon({ color, style }: { color: string; style?: object }) {
+  return (
+    <Svg width={19} height={19} style={style} viewBox="0 0 24 24" fill="none">
+      <Path d="M2.8 8V7a2.6 2.6 0 0 1 2.6-2.6h13a2.4 2.4 0 0 1 2.4 2.4v1.4" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Path d="M2.8 8h15.6a2.8 2.8 0 0 1 2.8 2.8v6a2.8 2.8 0 0 1-2.8 2.8H5.6a2.8 2.8 0 0 1-2.8-2.8V8Z" stroke={color} strokeWidth={1.9} strokeLinejoin="round" />
+      <Path d="M21.2 13h-4.6a2.5 2.5 0 0 0 0 5h4.6" stroke={color} strokeWidth={1.9} strokeLinejoin="round" />
+      <Circle cx={17.2} cy={15.5} r={1.15} fill={color} />
+    </Svg>
+  );
+}
+
+
+function ShieldIcon({ color, style }: { color: string; style?: object }) {
+  return (
+    <Svg width={19} height={19} style={style} viewBox="0 0 24 24" fill="none">
+      <Path d="M12 2.8l7.8 3.1v5.9c0 4.7-3.3 7.9-7.8 9.4-4.5-1.5-7.8-4.7-7.8-9.4V5.9L12 2.8Z" stroke={color} strokeWidth={1.9} strokeLinejoin="round" />
+      <Path d="M8.9 12.1l2.1 2.1 4.1-4.3" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+function ShuffleIcon() {
+  return (
+    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+      <Circle cx={12} cy={12} r={11} fill="#9945FF" />
+      <Path d="M6.5 8.5h2.2c3.4 0 3.4 7 6.8 7h2" stroke="#fff" strokeWidth={1.7} strokeLinecap="round" />
+      <Path d="M15.3 13.2l2.3 2.3-2.3 2.3" stroke="#fff" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M6.5 15.5h2.2c1.2 0 2-.9 2.7-2.1M13.3 10.6c.6-1.2 1.3-2.1 2.2-2.1h2" stroke="#14F195" strokeWidth={1.7} strokeLinecap="round" />
+      <Path d="M15.3 6.2l2.3 2.3-2.3 2.3" stroke="#14F195" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+
+function TokensIcon({ color, style }: { color: string; style?: object }) {
+  return (
+    <Svg width={19} height={19} style={style} viewBox="0 0 24 24" fill="none">
+      <Circle cx={8.9} cy={8.9} r={5.7} stroke={color} strokeWidth={1.9} />
+      <Path d="M18.37 10.43a5.7 5.7 0 1 1-8.97 4.67" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+    </Svg>
+  );
+}
+function StarIcon({ color, size = 19, filled = false, style, tab = false }: { color: string; size?: number; filled?: boolean; style?: object; tab?: boolean }) {
+  return (
+    <Svg width={size} height={size} style={style} viewBox="0 0 24 24" fill="none">
+      <Path d={tab ? "M12 3.63l2.17 6.26 6.63.13-5.28 4 1.92 6.34L12 16.58l-5.44 3.78 1.92-6.34-5.28-4 6.63-.13L12 3.63Z" : "M12 2.5l2.95 5.98 6.6.96-4.78 4.66 1.13 6.57L12 17.57l-5.9 3.1 1.13-6.57L2.45 9.44l6.6-.96L12 2.5Z"} fill={filled ? color : 'none'} stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+/** Standard share icon: arrow rising out of a tray, same 24 grid/stroke as star. */
+function ShareIcon({ color, size = 22 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M8.5 5.5L12 2l3.5 3.5" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+      <Path d="M12 2v13" stroke={color} strokeWidth={1.9} strokeLinecap="round" />
+      <Path d="M5 12.5H4a1 1 0 0 0-1 1V20a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6.5a1 1 0 0 0-1-1h-1" stroke={color} strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
 /** Pressable with spring scale feedback — every tap feels alive. */
-function Spring({ children, style, onPress, wrapStyle }: any) {
+function Spring({ children, style, onPress, wrapStyle, scaleTo = 0.97 }: any) {
   const scale = useRef(new Animated.Value(1)).current;
   const to = (v: number) =>
-    Animated.timing(scale, { toValue: v, duration: 250, easing: Easing.bezier(0.3, 1.6, 0.5, 1), useNativeDriver: true }).start();
+    Animated.timing(scale, { toValue: v, duration: 190, easing: Easing.bezier(0.3, 1.6, 0.5, 1), useNativeDriver: true }).start();
   return (
-    <Pressable style={wrapStyle} onPress={onPress} onPressIn={() => to(0.95)} onPressOut={() => to(1)}>
+    <Pressable style={wrapStyle} onPress={onPress} onPressIn={() => to(scaleTo)} onPressOut={() => to(1)}>
       <Animated.View style={[style, { transform: [{ scale }] }]}>{children}</Animated.View>
     </Pressable>
   );
@@ -443,7 +528,7 @@ function InfoSheet({ info, onClose }: { info: Info | null; onClose: () => void }
             <Text style={s.sheetText}>{info.rule}</Text>
             <Spring onPress={onClose} wrapStyle={{ marginTop: 26 }}>
               <Gradient radius={16} style={s.gotIt}>
-                <Text style={s.ctaText}>Got it</Text>
+                <Text style={s.ctaText} numberOfLines={1}>Got it</Text>
               </Gradient>
             </Spring>
           </Pressable>
@@ -467,7 +552,63 @@ export default function App() {
   const [report, setReport] = useState<TokenReport | null>(null);
   const [watchlist, setWatchlist] = useState<TokenReport[]>([]);
   const [infoKey, setInfoKey] = useState<InfoKey | null>(null);
-  const [tab, setTab] = useState<'check' | 'watchlist'>('check');
+  const [walletAddr, setWalletAddr] = useState('');
+  const [authToken, setAuthToken] = useState('');
+  const [skrBalance, setSkrBalance] = useState<number | null>(null);
+  const [holdings, setHoldings] = useState<{sol:number;tokens:Holding[]}|null>(null);
+  const [walletMsg, setWalletMsg] = useState('');
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const [camPerm, requestCamPerm] = useCameraPermissions();
+  const openScanner = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (!camPerm?.granted) { const r = await requestCamPerm(); if (!r.granted) { setError('Camera permission denied — paste the address instead.'); return; } }
+    setScanOpen(true);
+  };
+  const onScanned = ({ data }: { data: string }) => {
+    const m = data.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
+    setScanOpen(false);
+    if (m) { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}); setAddr(m[0]); check(m[0]); }
+    else setError('That QR code does not contain a Solana address.');
+  };
+  const shortAddr = walletAddr ? `${walletAddr.slice(0, 4)}…${walletAddr.slice(-4)}` : '';
+  const connectWallet = async () => {
+    if (walletAddr) { setTab('profile'); return; }
+    setWalletBusy(true); setWalletMsg('');
+    try {
+      const r = await connectAndSign();
+      setWalletAddr(r.address); setAuthToken(r.authToken);
+      setWalletMsg(r.signed ? 'Connected · sign-in message signed ✓' : 'Connected');
+      fetchSkrBalance(r.address).then(setSkrBalance).catch(() => {});
+      fetchHoldings(r.address).then(setHoldings).catch(() => {});
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } catch (e: any) { setWalletMsg(`Connect failed: ${String(e?.message ?? e).slice(0, 90)}`); }
+    setWalletBusy(false);
+  };
+  const signTest = async () => {
+    if (!walletAddr || !authToken) { connectWallet(); return; }
+    setWalletBusy(true);
+    try { setWalletMsg(await signTestMessage(authToken, walletAddr) ? 'Sign passed ✓' : 'Sign failed'); }
+    catch (e: any) { setWalletMsg(`Sign failed: ${String(e?.message ?? e).slice(0, 90)}`); }
+    setWalletBusy(false);
+  };
+  const disconnect = async () => {
+    const token = authToken;
+    setWalletAddr(''); setAuthToken(''); setSkrBalance(null); setHoldings(null); setWalletMsg('Disconnected');
+    if (token) disconnectWallet(token).catch(() => {});
+  };
+  const [tab, setTab] = useState<'check' | 'tokens' | 'watchlist' | 'profile'>('check');
+  const [tokenList, setTokenList] = useState<TokenListItem[]>(CURATED_TOKENS);
+  const [listBusy, setListBusy] = useState(false);
+  const [query, setQuery] = useState('');
+  const [cat, setCat] = useState('All');
+  const [listLive, setListLive] = useState(false);
+  useEffect(() => {
+    if (tab !== 'tokens' || listLive) return;
+    setListBusy(true);
+    fetchTokenList().then((rows) => { setTokenList(rows); setListLive(true); })
+      .catch(() => {}).finally(() => setListBusy(false));
+  }, [tab]);
 
   async function check(a: string) {
     const target = a.trim();
@@ -490,7 +631,7 @@ export default function App() {
       <View style={[s.orb, s.orbA]} />
       <View style={[s.orb, s.orbB]} />
       <View style={[s.orb, s.orbC]} />
-      <ScrollView contentContainerStyle={s.pad} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={s.pad} showsVerticalScrollIndicator={false} decelerationRate="normal" scrollEventThrottle={16} overScrollMode="never">
         <StatusBar style="light" />
 
         <Rise>
@@ -500,7 +641,10 @@ export default function App() {
               <Text style={s.title}>TailCheck</Text>
               <Text style={s.tagline}>Made for Solana Seeker</Text>
             </View>
-            <View style={s.livePill}><View style={s.liveDot} /><Text style={s.liveText}>Seeker</Text></View>
+            <Spring wrapStyle={{ marginLeft: 'auto' }} style={[s.livePill, walletAddr ? s.walletPillOn : null]} onPress={connectWallet}>
+              <View style={s.liveDot} />
+              <Text style={[s.liveText, walletAddr ? s.walletPillTextOn : null]}>{walletBusy ? 'Connecting…' : walletAddr ? shortAddr : '◎ Connect'}</Text>
+            </Spring>
           </View>
           <Text style={[s.headline, { marginTop: 6 }]}>Is this token safe to buy?</Text>
           <GradientText text="Know in 5 seconds." style={s.headline} />
@@ -518,17 +662,20 @@ export default function App() {
               autoCapitalize="none"
               autoCorrect={false}
             />
-            <Spring onPress={() => check(addr)}>
+            <Spring wrapStyle={{ flexShrink: 0 }} onPress={() => check(addr)}>
               <Gradient radius={16} style={s.checkBtn}>
-                <Text style={s.ctaText}>{busy ? '…' : 'Check'}</Text>
+                <Text style={s.ctaText} numberOfLines={1}>{busy ? '…' : 'Check'}</Text>
               </Gradient>
             </Spring>
           </View>
+          <Spring style={[s.chip, { alignSelf: 'flex-start', marginTop: 10 }]} onPress={openScanner}>
+            <Text style={s.chipText}>▦ Scan QR code</Text>
+          </Spring>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
             {SAMPLES.map((x) => (
               <Spring key={x.addr} style={s.chip} onPress={() => { setAddr(x.addr); check(x.addr); }}>
                 <View style={s.chipInner}>
-                  <CoinLogo imageUrl={x.imageUrl} symbol={x.label} size={20} />
+                  {x.label === 'Random' ? <ShuffleIcon /> : <CoinLogo imageUrl={x.imageUrl} symbol={x.label} size={20} />}
                   <Text style={s.chipText}>{x.label} <Text style={s.chipTag}>{x.tag}</Text></Text>
                 </View>
               </Spring>
@@ -537,7 +684,7 @@ export default function App() {
           <View style={s.readOnly}>
             <Text style={s.lockIcon}>🔒</Text>
             <Text style={s.readOnlyText}>
-              <Text style={s.readOnlyBold}>Read-only.</Text> TailCheck never asks for a signature, so your Seed Vault stays untouched.
+              <Text style={s.readOnlyBold}>Read-only.</Text> Checks never need a signature. Optionally connect your Seeker wallet to prove ownership — no transaction is ever sent.
             </Text>
           </View>
         </Rise>
@@ -559,10 +706,10 @@ export default function App() {
                 </View>
                 <Spring style={[s.starBtn, watching && s.actionOn]} onPress={() =>
                   setWatchlist((w) => watching ? w.filter((x) => x.address !== report.address) : [report, ...w])}>
-                  <Text style={[s.starText, watching && { color: '#14F195' }]}>{watching ? '★' : '☆'}</Text>
+                  <StarIcon color={watching ? '#14F195' : '#EEF1F7'} size={20} filled={watching} />
                 </Spring>
               </View>
-              {report.demo && <Text style={s.demo}>Demo data — add a CoinGecko API key for live results</Text>}
+              {report.demo && <Text style={s.demo}>Snapshot data — live CoinGecko refresh unavailable right now</Text>}
 
               <ScoreRing score={scored.score} color={t.main} />
               <Text style={[s.verdict, { color: t.main }]}>
@@ -636,29 +783,79 @@ export default function App() {
                 );
               })}
 
-              <View style={s.row}>
+              <View style={s.actionRow}>
                 <Spring
-                  style={[s.action, watching && s.actionOn]}
+                  style={[s.iconAction, watching && s.actionOn]}
                   onPress={() =>
                     setWatchlist((w) =>
                       watching ? w.filter((x) => x.address !== report.address) : [report, ...w],
                     )
                   }
                 >
-                  <Text style={s.actionText}>{watching ? '★ Watching' : '☆ Watch'}</Text>
+                  <StarIcon color={watching ? '#14F195' : '#EEF1F7'} size={22} filled={watching} />
                 </Spring>
                 <Spring
-                  style={s.action}
+                  style={s.iconAction}
                   onPress={() =>
                     Share.share({
                       message: `TailCheck: ${report.name} ($${report.symbol}) scored ${scored.score}/100 — ${scored.verdict}. Liquidity ${fmtUsd(report.liquidityUsd)}. Data by CoinGecko.`,
                     })
                   }
                 >
-                  <Text style={s.actionText}>Share verdict</Text>
+                  <ShareIcon color="#EEF1F7" size={22} />
                 </Spring>
               </View>
             </View>
+          </Rise>
+        )}
+
+        {tab === 'tokens' && (
+          <Rise key="tokens-tab" delay={40}>
+            <Text style={[s.headline, { marginTop: 4 }]}>Solana tokens</Text>
+            <GradientText text="Tap one. See its score." style={s.headline} />
+            <Text style={s.listNote}>Prices & liquidity by CoinGecko · tap a row for the full check</Text>
+            <View style={[s.inputRow, s.searchRow]}>
+              <Text style={s.searchIcon}>⌕</Text>
+              <TextInput style={s.input} placeholder="Search name or symbol" placeholderTextColor="#8791A6"
+                value={query} onChangeText={setQuery} autoCapitalize="none" autoCorrect={false} />
+              {!!query && <Pressable onPress={() => setQuery('')}><Text style={s.clearX}>✕</Text></Pressable>}
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
+              {['All', 'Major', 'Stable', 'Meme', 'Staking', 'DeFi'].map((c) => (
+                <Spring key={c} onPress={() => setCat(c)}>
+                  {cat === c ? (
+                    <Gradient radius={99} style={s.catChip}><Text style={s.catActiveText} numberOfLines={1}>{c}</Text></Gradient>
+                  ) : (
+                    <View style={[s.chip, s.catChip]}><Text style={s.chipText}>{c}</Text></View>
+                  )}
+                </Spring>
+              ))}
+            </ScrollView>
+            {listBusy && <Text style={s.listNote}>Refreshing live CoinGecko data…</Text>}
+            {!listBusy && tokenList
+              .filter((t) => (cat === 'All' || t.category === cat) &&
+                (`${t.name} ${t.symbol}`.toLowerCase().includes(query.trim().toLowerCase())))
+              .map((t, i) => {
+                const ts: Scored = scoreToken(t); const tt = tone(ts.score);
+                return (
+                  <Rise key={t.address} delay={Math.min(i, 6) * 40}>
+                    <Spring style={s.tokenRow} scaleTo={0.985} onPress={() => { setTab('check'); setAddr(t.address); check(t.address); }}>
+                      <CoinLogo imageUrl={t.imageUrl} symbol={t.symbol} size={44} />
+                      <View style={s.tokenMain}>
+                        <Text style={s.tokenName} numberOfLines={1} ellipsizeMode="tail">{t.name} <Text style={s.tokenSym}>${t.symbol}</Text></Text>
+                        <Text style={s.tokenMeta} numberOfLines={1}>{fmtPrice(t.priceUsd)}  ·  Liq {fmtUsd(t.liquidityUsd)}</Text>
+                      </View>
+                      <View style={[s.miniScore, { borderColor: tt.main, backgroundColor: tt.soft }]}>
+                        <Text style={[s.miniScoreText, { color: tt.main }]}>{ts.score}</Text>
+                      </View>
+                      <Text style={s.chev}>›</Text>
+                    </Spring>
+                  </Rise>
+                );
+              })}
+            {!listBusy && tokenList.length > 0 && tokenList.filter((t) => (cat === 'All' || t.category === cat) && (`${t.name} ${t.symbol}`.toLowerCase().includes(query.trim().toLowerCase()))).length === 0 && (
+              <View style={s.readOnly}><Text style={s.lockIcon}>⌕</Text><Text style={s.readOnlyText}>No tokens match that search.</Text></View>
+            )}
           </Rise>
         )}
 
@@ -678,13 +875,13 @@ export default function App() {
               return (
                 <Rise key={w.address} delay={wi * 70}>
                 <Spring style={s.watchCard} onPress={() => { setTab('check'); check(w.address); }}>
-                  <CoinLogo imageUrl={w.imageUrl} symbol={w.symbol} size={46} />
-                  <View style={[s.watchScore, { borderColor: wt.main }]}>
-                    <Text style={[s.watchScoreText, { color: wt.main }]}>{ws.score}</Text>
-                  </View>
+                  <CoinLogo imageUrl={w.imageUrl} symbol={w.symbol} size={44} />
                   <View style={{ flex: 1 }}>
                     <Text style={s.watchName}>{w.name} <Text style={s.sym}>${w.symbol}</Text></Text>
                     <Text style={s.addr}>{w.address.slice(0, 8)}…{w.address.slice(-6)} · tap to re-check</Text>
+                  </View>
+                  <View style={[s.miniScore, { borderColor: wt.main, backgroundColor: wt.soft }]}>
+                    <Text style={[s.miniScoreText, { color: wt.main }]}>{ws.score}</Text>
                   </View>
                   <Text style={s.chev}>›</Text>
                 </Spring>
@@ -694,26 +891,108 @@ export default function App() {
           </Rise>
         )}
 
-        <Text style={s.foot}>Data by CoinGecko · Solana mainnet · Not financial advice</Text>
+        {tab === 'profile' && (
+          <Rise key="profile-tab" delay={40}>
+            <Text style={[s.headline, { marginTop: 6 }]}>Wallet</Text>
+            <GradientText text="Your Seeker wallet." style={s.headline} />
+            <View style={[s.card, { marginTop: 18 }]}>
+              <View style={s.cardHead}>
+                <CoinLogo imageUrl="https://coin-images.coingecko.com/coins/images/70974/large/seeker-logo.jpg" symbol="SKR" size={52} />
+                <View style={{ flex: 1 }}>
+                  <Text style={s.name}>{walletAddr ? shortAddr : 'Not connected'}</Text>
+                  <Text style={s.addr}>{walletAddr ? `${walletAddr.slice(0, 8)}…${walletAddr.slice(-8)}` : 'Connect to prove ownership — no transaction is ever sent.'}</Text>
+                </View>
+              </View>
+              {!!walletMsg && <Text style={s.demo}>{walletMsg}</Text>}
+              <Spring onPress={connectWallet} wrapStyle={{ width: '100%' }} style={{ marginTop: 18 }}>
+                <Gradient radius={18} style={s.connectBar}>
+                  <Text style={s.connectBarText} numberOfLines={1}>{walletBusy ? 'Connecting…' : walletAddr ? `◎ ${shortAddr} · connected` : '◎ Connect Seeker wallet'}</Text>
+                  <Text style={s.connectBarSub} numberOfLines={1}>Mobile Wallet Adapter · authorize + sign message</Text>
+                </Gradient>
+              </Spring>
+              <View style={s.profileRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.tileLabel}>SKR balance</Text>
+                  <Text style={s.tileValue}>{walletAddr ? (skrBalance == null ? '…' : `${skrBalance.toLocaleString(undefined, { maximumFractionDigits: 4 })} SKR`) : '— SKR'}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.tileLabel}>Network</Text>
+                  <Text style={s.tileValue}>Mainnet</Text>
+                </View>
+              </View>
+              {walletAddr && holdings && (() => {
+                const known = holdings.tokens.map(h=>({h, meta: CURATED_TOKENS.find(t=>t.address===h.mint)})).filter(x=>x.meta);
+                const solMeta = CURATED_TOKENS.find(t=>t.symbol==='SOL');
+                const total = holdings.sol*(solMeta?.priceUsd??0) + known.reduce((sum,x)=>sum+x.h.amount*(x.meta!.priceUsd??0),0);
+                const rows = [{symbol:'SOL',name:'Solana',amount:holdings.sol,price:solMeta?.priceUsd??0,image:solMeta?.imageUrl}, ...known.map(x=>({symbol:x.meta!.symbol,name:x.meta!.name,amount:x.h.amount,price:x.meta!.priceUsd??0,image:x.meta!.imageUrl}))].filter(r=>r.amount>0);
+                return (<View style={{marginTop:18}}>
+                  <Text style={s.tileLabel}>Total holdings</Text>
+                  <Text style={[s.tileValue,{fontSize:26}]}>${total.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}</Text>
+                  {rows.length===0 && <Text style={[s.listNote,{marginTop:6,marginBottom:2}]}>No tokens in this wallet yet.</Text>}
+                  {rows.map(r=>(<View key={r.symbol} style={s.watchCard}>
+                    <CoinLogo imageUrl={r.image} symbol={r.symbol} size={40} />
+                    <View style={{flex:1}}><Text style={s.watchName}>{r.name} <Text style={s.sym}>${r.symbol}</Text></Text>
+                    <Text style={s.addr}>{r.amount.toLocaleString(undefined,{maximumFractionDigits:4})} {r.symbol}</Text></View>
+                    <Text style={s.watchName}>${(r.amount*r.price).toLocaleString(undefined,{maximumFractionDigits:2})}</Text>
+                  </View>))}
+                  {holdings.tokens.length>known.length && <Text style={s.listNote}>+{holdings.tokens.length-known.length} other token{holdings.tokens.length-known.length>1?'s':''} in wallet</Text>}
+                </View>);
+              })()}
+              <View style={s.actionRow}>
+                <Spring wrapStyle={{ flex: 1 }} style={[s.profileBtn, !walletAddr && s.profileBtnOff]} onPress={signTest}>
+                  <Text style={s.chipText}>Sign</Text>
+                </Spring>
+                <Spring wrapStyle={{ flex: 1 }} style={[s.profileBtn, !walletAddr && s.profileBtnOff]} onPress={disconnect}>
+                  <Text style={[s.chipText, { color: '#FF5C7A' }]}>Disconnect</Text>
+                </Spring>
+              </View>
+              <Text style={s.listNote}>Token data by CoinGecko · TailCheck is read-only and never sends a transaction.</Text>
+            </View>
+          </Rise>
+        )}
+
+        <Text style={s.foot}>Data by CoinGecko · Mainnet · Not financial advice</Text>
       </ScrollView>
       <View style={s.bottomNav}>
        <View style={s.navInner}>
         <Spring wrapStyle={{ flex: 1 }} onPress={() => setTab('check')}>
           {tab === 'check' ? (
-            <Gradient radius={999} style={s.navActive}><Text style={s.navActiveText}>🛡  Check</Text></Gradient>
+            <Gradient radius={999} style={s.navActive}><View style={s.navRow}><ShieldIcon color="#050309" style={s.navIconShield} /><Text style={s.navActiveText}>Check</Text></View></Gradient>
           ) : (
-            <View style={s.navItem}><Text style={s.navText}>🛡  Check</Text></View>
+            <View style={s.navItem}><View style={s.navRow}><ShieldIcon color="#8791A6" style={s.navIconShield} /><Text style={s.navText}>Check</Text></View></View>
+          )}
+        </Spring>
+        <Spring wrapStyle={{ flex: 1 }} onPress={() => setTab('tokens')}>
+          {tab === 'tokens' ? (
+            <Gradient radius={999} style={s.navActive}><View style={s.navRow}><TokensIcon color="#050309" style={s.navIconTokens} /><Text style={s.navActiveText}>Tokens</Text></View></Gradient>
+          ) : (
+            <View style={s.navItem}><View style={s.navRow}><TokensIcon color="#8791A6" style={s.navIconTokens} /><Text style={s.navText}>Tokens</Text></View></View>
           )}
         </Spring>
         <Spring wrapStyle={{ flex: 1 }} onPress={() => setTab('watchlist')}>
           {tab === 'watchlist' ? (
-            <Gradient radius={999} style={s.navActive}><Text style={s.navActiveText}>☆  Watchlist</Text></Gradient>
+            <Gradient radius={999} style={s.navActive}><View style={s.navRow}><StarIcon color="#050309" tab style={s.navIconStar} /><Text style={s.navActiveText}>Watchlist</Text></View></Gradient>
           ) : (
-            <View style={s.navItem}><Text style={s.navText}>☆  Watchlist</Text></View>
+            <View style={s.navItem}><View style={s.navRow}><StarIcon color="#8791A6" tab style={s.navIconStar} /><Text style={s.navText}>Watchlist</Text></View></View>
+          )}
+        </Spring>
+        <Spring wrapStyle={{ flex: 1 }} onPress={() => setTab('profile')}>
+          {tab === 'profile' ? (
+            <Gradient radius={999} style={s.navActive}><View style={s.navRow}><WalletIcon color="#050309" style={s.navIconWallet} /><Text style={s.navActiveText}>Wallet</Text></View></Gradient>
+          ) : (
+            <View style={s.navItem}><View style={s.navRow}><WalletIcon color="#8791A6" style={s.navIconWallet} /><Text style={s.navText}>Wallet</Text></View></View>
           )}
         </Spring>
        </View>
       </View>
+      <Modal visible={scanOpen} animationType="slide" onRequestClose={() => setScanOpen(false)}>
+        <View style={{ flex: 1, backgroundColor: '#08070D' }}>
+          <CameraView style={{ flex: 1 }} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={onScanned} />
+          <Spring style={[s.chip, { alignSelf: 'center', margin: 20 }]} onPress={() => setScanOpen(false)}>
+            <Text style={s.chipText}>Cancel scan</Text>
+          </Spring>
+        </View>
+      </Modal>
       <InfoSheet
         info={infoKey && report ? infoFor(infoKey, report) : null}
         onClose={() => setInfoKey(null)}
@@ -732,51 +1011,56 @@ const glass = {
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#08070D' },
   orb: { position: 'absolute', borderRadius: 999 },
-  orbA: { width: 420, height: 320, top: -110, right: -180, backgroundColor: 'rgba(20,241,149,0.14)' },
-  orbB: { width: 380, height: 380, top: 260, left: -260, backgroundColor: 'rgba(153,69,255,0.30)' },
-  orbC: { width: 260, height: 260, top: 90, right: -80, backgroundColor: 'rgba(153,69,255,0.22)' },
+  orbA: { width: 420, height: 320, top: -110, right: -180, backgroundColor: 'rgba(20,241,149,0.09)' },
+  orbB: { width: 380, height: 380, top: 260, left: -260, backgroundColor: 'rgba(153,69,255,0.16)' },
+  orbC: { width: 260, height: 260, top: 90, right: -80, backgroundColor: 'rgba(153,69,255,0.10)' },
   pad: { padding: 18, paddingTop: 52, paddingBottom: 96 },
-  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 22 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 14 },
   logo: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
   logoLines: { gap: 3 },
   logoBar: { height: 4, borderRadius: 2, backgroundColor: '#050309', transform: [{ skewX: '-24deg' }] },
-  title: { color: '#EEF1F7', fontSize: 23, fontWeight: '800', letterSpacing: -0.46, lineHeight: 23 },
-  tagline: { color: '#8791A6', fontSize: 12, fontWeight: '400', marginTop: 3 },
-  headline: { color: '#EEF1F7', fontSize: 30, lineHeight: 32.4, fontWeight: '800', letterSpacing: -0.9, marginTop: 0, marginBottom: 0 },
+  title: { color: '#EEF1F7', fontSize: 23, fontWeight: '800', letterSpacing: -0.46, lineHeight: 26, includeFontPadding: false },
+  tagline: { color: '#8791A6', fontSize: 12, lineHeight: 15, fontWeight: '400', marginTop: 1, includeFontPadding: false },
+  headline: { color: '#EEF1F7', fontSize: 30, lineHeight: 35, fontWeight: '800', letterSpacing: -0.9, marginTop: 0, marginBottom: 0, includeFontPadding: false },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 18, backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', borderRadius: 22, padding: 7 },
   checkBtn: { paddingHorizontal: 18, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
-  chipRow: { flexDirection: 'row', gap: 8, marginTop: 12, paddingRight: 8 },
+  chipRow: { flexDirection: 'row', gap: 8, marginTop: 10, paddingLeft: 2, paddingRight: 18, paddingVertical: 2 },
   readOnly: { flexDirection: 'row', gap: 10, alignItems: 'center', marginTop: 14, backgroundColor: 'rgba(153,69,255,0.10)', borderWidth: 1, borderColor: '#262237', borderRadius: 18, paddingVertical: 12, paddingHorizontal: 14 },
   lockIcon: { fontSize: 17, color: '#14F195' },
   readOnlyText: { color: '#8791A6', fontSize: 13, lineHeight: 18.2, flex: 1 },
   readOnlyBold: { color: '#EEF1F7', fontWeight: '600' },
   bottomNav: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', paddingHorizontal: 18, paddingVertical: 10, flexDirection: 'row', justifyContent: 'center' },
-  navActive: { paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
-  navActiveText: { color: '#050309', fontSize: 14, fontWeight: '600' },
-  navItem: { paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
-  navText: { color: '#8791A6', fontSize: 14, fontWeight: '600' },
-  livePill: { marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 99, backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', paddingHorizontal: 11, paddingVertical: 6 },
+  navActive: { height: 48, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
+  navActiveText: { color: '#050309', fontSize: 13.5, lineHeight: 17, fontWeight: '700', letterSpacing: -0.1, includeFontPadding: false, textAlignVertical: 'center' },
+  navItem: { height: 48, paddingHorizontal: 6, alignItems: 'center', justifyContent: 'center' },
+  navRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: 20, gap: 4 },
+  navIconShield: { marginLeft: -1.4, marginRight: -1.4 },
+  navIconTokens: { marginLeft: -0.6, marginRight: -0.6 },
+  navIconStar: { marginLeft: -0.6, marginRight: -0.6 },
+  navIconWallet: { marginLeft: -0.3, marginRight: -0.3 },
+  navText: { color: '#8791A6', fontSize: 13.5, lineHeight: 17, fontWeight: '600', letterSpacing: -0.1, includeFontPadding: false, textAlignVertical: 'center' },
+  livePill: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 99, backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', paddingHorizontal: 11, paddingVertical: 6 },
   liveDot: { width: 7, height: 7, borderRadius: 99, backgroundColor: '#14F195', shadowColor: '#14F195', shadowOpacity: 0.9, shadowRadius: 4 },
   liveText: { color: '#8791A6', fontSize: 12, fontWeight: '400' },
   sub: { color: '#8791A6', fontSize: 15, lineHeight: 22, marginTop: 16, marginBottom: 20 },
   glass: { ...glass, padding: 18 },
   label: { color: '#8791A6', fontSize: 10, fontWeight: '800', letterSpacing: 2.2, marginBottom: 10 },
-  input: { flex: 1, color: '#EEF1F7', paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, fontWeight: '400' },
+  input: { flex: 1, color: '#EEF1F7', paddingHorizontal: 12, paddingVertical: 0, height: 44, fontSize: 15, lineHeight: 20, fontWeight: '400', includeFontPadding: false, textAlignVertical: 'center' },
   cta: {
     backgroundColor: '#14F195', borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginTop: 12,
     shadowColor: '#14F195', shadowOpacity: 0.45, shadowRadius: 18, elevation: 8,
   },
   ctaText: { color: '#050309', fontWeight: '700', fontSize: 15 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
-  chip: { borderRadius: 99, paddingHorizontal: 13, paddingVertical: 8, backgroundColor: 'transparent', borderWidth: 1, borderColor: '#262237' },
+  chip: { borderRadius: 99, paddingHorizontal: 13, height: 36, alignItems: 'center', justifyContent: 'center', backgroundColor: 'transparent', borderWidth: 1, borderColor: '#262237' },
   chipInner: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   avatar: {
     alignItems: 'center', justifyContent: 'center',
-    backgroundColor: 'rgba(153,69,255,0.22)', borderWidth: 1, borderColor: 'rgba(153,69,255,0.45)',
+    backgroundColor: 'rgba(153,69,255,0.10)', borderWidth: 1, borderColor: 'rgba(153,69,255,0.45)',
   },
-  avatarText: { color: '#c4b5fd', fontWeight: '900' },
-  chipText: { color: '#EEF1F7', fontSize: 13, fontWeight: '600' },
-  chipTag: { color: '#8791A6', fontWeight: '400', fontSize: 13 },
+  avatarText: { color: '#c4b5fd', fontWeight: '900', includeFontPadding: false, textAlignVertical: 'center' },
+  chipText: { color: '#EEF1F7', fontSize: 13, lineHeight: 16, fontWeight: '600', includeFontPadding: false, textAlignVertical: 'center' },
+  chipTag: { color: '#8791A6', fontWeight: '400', fontSize: 13, lineHeight: 16 },
   error: { color: '#FF5C7A', marginTop: 10, marginHorizontal: 4, fontSize: 13 },
   card: { backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', borderRadius: 30, paddingTop: 22, paddingHorizontal: 18, paddingBottom: 18, marginTop: 20, overflow: 'hidden' },
   cardHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
@@ -840,14 +1124,14 @@ const s = StyleSheet.create({
     flex: 1, alignItems: 'center', borderRadius: 14, paddingVertical: 13,
     backgroundColor: '#0B0A12', borderWidth: 1, borderColor: '#262237',
   },
-  actionOn: { backgroundColor: 'rgba(153,69,255,0.22)', borderColor: 'rgba(153,69,255,0.55)' },
+  actionOn: { backgroundColor: 'rgba(153,69,255,0.10)', borderColor: 'rgba(153,69,255,0.55)' },
   actionText: { color: '#EEF1F7', fontWeight: '800', fontSize: 14 },
   section: { color: '#EEF1F7', fontSize: 16, fontWeight: '600', marginTop: 22, marginBottom: 10 },
   watchCard: { backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', borderRadius: 22, padding: 12, marginBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 13 },
   watchScore: { width: 54, height: 54, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0B0A12', borderWidth: 1 },
   watchScoreText: { fontSize: 21, fontWeight: '800' },
-  watchName: { color: '#EEF1F7', fontSize: 16, fontWeight: '600' },
-  chev: { color: '#8791A6', fontSize: 24 },
+  watchName: { color: '#EEF1F7', fontSize: 16, lineHeight: 20, fontWeight: '600', letterSpacing: -0.15, includeFontPadding: false },
+  chev: { color: '#5E6780', fontSize: 22, lineHeight: 22, width: 14, textAlign: 'center', includeFontPadding: false, textAlignVertical: 'center', marginLeft: -4 },
   skel: { height: 18, borderRadius: 9, backgroundColor: '#262237' },
   sparkLabel: { color: '#8791A6', fontSize: 12, fontWeight: '400' },
   rdBox: { marginTop: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, borderWidth: 1, backgroundColor: '#0B0A12' },
@@ -859,8 +1143,33 @@ const s = StyleSheet.create({
   radarCore: { width: 24, height: 24, shadowColor: '#9945FF', shadowOpacity: 0.8, shadowRadius: 13 },
   scanText: { color: '#8791A6', fontSize: 15 },
   scanBarTrack: { height: 5, borderRadius: 9, backgroundColor: '#0B0A12', marginTop: 20, width: 220, maxWidth: '100%', overflow: 'hidden' },
-  navInner: { width: 300, maxWidth: '100%', flexDirection: 'row', gap: 4, padding: 5, borderRadius: 99, backgroundColor: 'rgba(18,16,27,0.88)', borderWidth: 1, borderColor: '#262237' },
+  navInner: { width: '100%', maxWidth: 420, height: 58, flexDirection: 'row', gap: 2, padding: 4, borderRadius: 99, backgroundColor: 'rgba(18,16,27,0.92)', borderWidth: 1, borderColor: '#262237' },
+
+  listNote: { color: '#8791A6', fontSize: 12.5, lineHeight: 17, marginTop: 7, includeFontPadding: false },
+  searchRow: { marginTop: 16, height: 56, paddingVertical: 6, paddingHorizontal: 8 },
+  searchIcon: { color: '#8791A6', fontSize: 21, lineHeight: 21, width: 30, textAlign: 'center', includeFontPadding: false, textAlignVertical: 'center' },
+  clearX: { color: '#8791A6', fontSize: 14, lineHeight: 18, width: 32, textAlign: 'center', includeFontPadding: false, textAlignVertical: 'center' },
+  catChip: { height: 36, paddingHorizontal: 15, alignItems: 'center', justifyContent: 'center' },
+  catActiveText: { color: '#050309', fontSize: 13, lineHeight: 16, fontWeight: '700', includeFontPadding: false, textAlignVertical: 'center' },
+  tokenRow: { backgroundColor: '#12101B', borderWidth: 1, borderColor: '#262237', borderRadius: 22, height: 76, paddingHorizontal: 14, marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  tokenMain: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  tokenName: { color: '#EEF1F7', fontSize: 16, lineHeight: 20, fontWeight: '600', letterSpacing: -0.15, includeFontPadding: false },
+  tokenSym: { color: '#8791A6', fontSize: 14, lineHeight: 20, fontWeight: '500' },
+  tokenMeta: { color: '#8791A6', fontSize: 12.5, lineHeight: 16, marginTop: 3, includeFontPadding: false, fontVariant: ['tabular-nums'] },
+  miniScore: { width: 52, height: 40, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  miniScoreText: { fontSize: 17, lineHeight: 20, fontWeight: '800', letterSpacing: -0.2, includeFontPadding: false, textAlignVertical: 'center', fontVariant: ['tabular-nums'] },
   foot: { color: '#8791A6', textAlign: 'center', marginTop: 26, fontSize: 12 },
+  walletPillOn: { borderColor: 'rgba(20,241,149,0.55)', backgroundColor: 'rgba(20,241,149,0.10)' },
+  walletPillTextOn: { color: '#14F195', fontWeight: '700' },
+  connectBar: { width: '100%', minHeight: 58, paddingVertical: 10, paddingHorizontal: 18, marginBottom: 18, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  connectBarText: { color: '#050309', fontSize: 16, lineHeight: 20, fontWeight: '800', includeFontPadding: false, textAlignVertical: 'center' },
+  connectBarSub: { color: 'rgba(5,3,9,0.72)', fontSize: 11.5, lineHeight: 15, fontWeight: '600', includeFontPadding: false, textAlignVertical: 'center' },
+  actionRow: { flexDirection: 'row', alignItems: 'stretch', gap: 10, marginTop: 20, marginBottom: 4 },
+  iconAction: { width: 56, height: 52, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0B0A12', borderWidth: 1, borderColor: '#262237' },
+  iconActionText: { color: '#EEF1F7', fontSize: 22, lineHeight: 24, fontWeight: '700', includeFontPadding: false, textAlignVertical: 'center', textAlign: 'center' },
+  profileRow: { flexDirection: 'row', gap: 10, marginTop: 18, backgroundColor: '#0B0A12', borderWidth: 1, borderColor: '#262237', borderRadius: 18, paddingVertical: 14, paddingHorizontal: 16 },
+  profileBtn: { width: '100%', height: 52, paddingHorizontal: 12, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#0B0A12', borderWidth: 1, borderColor: '#262237' },
+  profileBtnOff: { opacity: 0.45 },
 });
 
 // Map each style's declared weight onto the bundled Bricolage Grotesque face so
