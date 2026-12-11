@@ -895,7 +895,7 @@ export default function App() {
         {tab === 'profile' && (
           <Rise key="profile-tab" delay={40}>
             <Text style={[s.headline, { marginTop: 6 }]}>Wallet</Text>
-            <GradientText text="Your Seeker wallet." style={s.headline} />
+            <GradientText text="Your wallet." style={s.headline} />
             <View style={[s.card, { marginTop: 18 }]}>
               <View style={s.cardHead}>
                 <CoinLogo imageUrl="https://coin-images.coingecko.com/coins/images/70974/large/seeker-logo.jpg" symbol="SKR" size={52} />
@@ -907,8 +907,8 @@ export default function App() {
               {!!walletMsg && <Text style={s.demo}>{walletMsg}</Text>}
               <Spring onPress={connectWallet} wrapStyle={{ width: '100%' }} style={{ marginTop: 18 }}>
                 <Gradient radius={18} style={s.connectBar}>
-                  <Text style={s.connectBarText} numberOfLines={1}>{walletBusy ? 'Connecting…' : walletAddr ? `◎ ${shortAddr} · connected` : '◎ Connect Seeker wallet'}</Text>
-                  <Text style={s.connectBarSub} numberOfLines={1}>Mobile Wallet Adapter · authorize + sign message</Text>
+                  <Text style={s.connectBarText} numberOfLines={1}>{walletBusy ? 'Connecting…' : walletAddr ? `◎ ${shortAddr} · connected` : '◎ Connect Wallet'}</Text>
+                  <Text style={s.connectBarSub} numberOfLines={1}>Mobile Wallet Adapter • Authorize + Sign message</Text>
                 </Gradient>
               </Spring>
               <View style={s.profileRow}>
