@@ -36,7 +36,7 @@ Pure, unit-tested logic in `src/verdict.mjs`: starts at 100, deducts for active 
 |---|---|---|---|
 | ![Home](docs/screenshots/home.png) | ![Tokens](docs/screenshots/tokens.png) | ![Clean verdict](docs/screenshots/verdict-clean.png) | ![High-risk verdict](docs/screenshots/verdict-high-risk.png) | ![Info panel](docs/screenshots/info-panel.png) |
 
-_Final APK v1.0.8 (versionCode 9) verified on a physical Solana Seeker: connect + sign, live token data, holdings._
+_Final APK v1.0.9 (versionCode 10), scaffold expo-web3js-wallet, verified on a physical Solana Seeker: connect + sign, live token data, holdings._
 
 Not financial advice. Independent project, not affiliated with CoinGecko, Superteam, or Solana Mobile.
 
@@ -46,3 +46,16 @@ Not financial advice. Independent project, not affiliated with CoinGecko, Supert
 - CoinGecko data: public GeckoTerminal onchain API, or a backend proxy (`EXPO_PUBLIC_COINGECKO_PROXY_URL`) that injects the Analyst key server-side. **No API key is bundled in the APK.**
 - QR scan for token addresses, SKR (Seeker token) featured, CoinGecko attribution in-app.
 - Icon, adaptive icon and splash included; listing copy in SUBMISSION-TEXT.md.
+
+## Scaffold / template provenance
+
+Project structure aligned with the official Solana Mobile template
+**expo-web3js-wallet** (`npx solana-mobile@latest create --template expo-web3js-wallet`,
+gh:solana-mobile/templates/mobile/expo-web3js-wallet): template entry
+(`index.js` + `polyfill.js`), `metro.config.js`, `tsconfig.json`,
+`constants/` layout, and Mobile Wallet Adapter wiring
+(`@solana-mobile/mobile-wallet-adapter-protocol-web3js` + `@solana/web3.js`).
+The app code was ported onto that scaffold without UI or feature changes;
+dependency versions stay on the Expo SDK 54 line the app was verified on
+(the current template ships a newer SDK), to avoid breaking the verified
+connect/sign flow on Seeker.

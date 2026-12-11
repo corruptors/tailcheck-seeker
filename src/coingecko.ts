@@ -582,14 +582,22 @@ function demoReport(address: string): TokenReport {
 }
 
 async function getJson(url: string): Promise<any | null> {
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 9000);
-    const res = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'TailCheck/1.0.1 (Solana Seeker)' }, signal: ctrl.signal });
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    return await res.json();
-  } catch { return null; }
+  // Device networks (Seeker on mobile data) drop/stall first attempts and
+  // GeckoTerminal rate-limits bursts; retry with backoff instead of falling
+  // straight to the snapshot. No custom User-Agent: some Android fetch
+  // stacks reject/ignore it and it buys nothing here.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      const res = await fetch(url, { headers: { accept: 'application/json' }, signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.ok) return await res.json();
+      if (res.status !== 429 && res.status < 500) return null;
+    } catch { /* retry below */ }
+    if (attempt < 2) await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
+  }
+  return null;
 }
 
 const yes = (v: unknown) => v === true || v === 'yes';
@@ -600,9 +608,16 @@ export async function fetchTokenReport(address: string): Promise<TokenReport> {
     getJson(`${BASE}/networks/solana/tokens/${address}/info`),
     getJson(`${BASE}/networks/solana/tokens/${address}/pools`),
   ]);
-  const info = infoJson?.data?.attributes;
-  if (!info?.name) return demoReport(address);
   const snap = byAddress.get(address);
+  let info = infoJson?.data?.attributes;
+  if (!info?.name) {
+    // /info is the flakiest endpoint on device; the plain token endpoint
+    // carries identity+price, and pools below carry live liquidity/volume.
+    const tokenJson = await getJson(`${BASE}/networks/solana/tokens/${address}`);
+    info = tokenJson?.data?.attributes;
+  }
+  if (!info?.name && !snap) return demoReport(address);
+  info = info ?? {};
   const pools = poolsJson?.data ?? [];
   const top = [...pools].sort((a, b) => Number(b?.attributes?.reserve_in_usd ?? 0) - Number(a?.attributes?.reserve_in_usd ?? 0))[0]?.attributes ?? {};
   const created = top.pool_created_at ? Date.parse(top.pool_created_at) : NaN;
@@ -618,7 +633,7 @@ export async function fetchTokenReport(address: string): Promise<TokenReport> {
     freezeAuthority: info.freeze_authority == null ? !!snap?.freezeAuthority : yes(info.freeze_authority),
     top10HolderPct: num(top10) ?? snap?.top10HolderPct ?? null,
     poolAgeHours: Number.isNaN(created) ? snap?.poolAgeHours ?? null : Math.max((Date.now() - created) / 3_600_000, snap?.poolAgeHours ?? 0),
-    honeypot: yes(info.is_honeypot), demo: false,
+    honeypot: yes(info.is_honeypot), demo: !info.name && !(poolsJson?.data?.length),
     imageUrl: (typeof info.image_url === 'string' && info.image_url) ? info.image_url : snap?.imageUrl ?? null,
   };
 }
