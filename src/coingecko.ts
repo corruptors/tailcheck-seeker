@@ -14,6 +14,7 @@ export type TokenReport = {
   mintAuthority: boolean; freezeAuthority: boolean;
   top10HolderPct: number | null; poolAgeHours: number | null;
   honeypot: boolean; demo: boolean; imageUrl: string | null;
+  liveSource?: string; diag?: string;
 };
 export type TokenListItem = TokenReport & { category: string };
 
@@ -581,85 +582,125 @@ function demoReport(address: string): TokenReport {
   return { address, name: 'Unknown long-tail token', symbol: '???', priceUsd: 0.00042, liquidityUsd: 8_400, volume24hUsd: 61_000, mintAuthority: true, freezeAuthority: false, top10HolderPct: 57, poolAgeHours: 3, honeypot: false, demo: true, imageUrl: null };
 }
 
-async function getJson(url: string): Promise<any | null> {
-  // Device networks (Seeker on mobile data) drop/stall first attempts and
-  // GeckoTerminal rate-limits bursts; retry with backoff instead of falling
-  // straight to the snapshot. No custom User-Agent: some Android fetch
-  // stacks reject/ignore it and it buys nothing here.
+type Diag = { json: any | null; err: string };
+async function getJsonDiag(url: string): Promise<Diag> {
+  let err = 'network';
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 12000);
-      const res = await fetch(url, { headers: { accept: 'application/json' }, signal: ctrl.signal });
+      // DexScreener 403s requests without a UA (verified); Android fetch
+      // normally sends okhttp UA, but set one explicitly for all sources.
+      const res = await fetch(url, { headers: { accept: 'application/json', 'user-agent': 'TailCheck/1.0.10 (Android; Solana Seeker)' }, signal: ctrl.signal });
       clearTimeout(timer);
-      if (res.ok) return await res.json();
-      if (res.status !== 429 && res.status < 500) return null;
-    } catch { /* retry below */ }
+      if (res.ok) return { json: await res.json(), err: '' };
+      err = `HTTP ${res.status}`;
+      if (res.status !== 429 && res.status < 500) return { json: null, err };
+    } catch (e: any) { err = e?.name === 'AbortError' ? 'timeout' : 'network'; }
     if (attempt < 2) await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
   }
-  return null;
+  return { json: null, err };
 }
+const getJson = async (url: string) => (await getJsonDiag(url)).json;
 
 const yes = (v: unknown) => v === true || v === 'yes';
 const num = (v: unknown) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 
+// Public live fallbacks that work from a phone with no key. GeckoTerminal
+// (CoinGecko) stays primary for identity/security/holders; DexScreener and
+// Jupiter only refresh price/liquidity/volume when CoinGecko is unreachable
+// from the device (mobile-IP rate limit / Cloudflare), so a verdict is live
+// instead of snapshot whenever ANY source answers.
+async function dexBest(addresses: string[]): Promise<{ map: Map<string, any>; err: string }> {
+  const map = new Map<string, any>(); let err = '';
+  for (let i = 0; i < addresses.length; i += 30) {
+    const r = await getJsonDiag(`https://api.dexscreener.com/tokens/v1/solana/${addresses.slice(i, i + 30).join(',')}`);
+    if (!r.json) { err = r.err; continue; }
+    for (const pair of Array.isArray(r.json) ? r.json : []) {
+      const a = pair?.baseToken?.address;
+      if (!a) continue;
+      const prev = map.get(a);
+      if (!prev || Number(pair?.liquidity?.usd ?? 0) > Number(prev?.liquidity?.usd ?? 0)) map.set(a, pair);
+    }
+  }
+  return { map, err };
+}
+async function jupPrices(addresses: string[]): Promise<{ map: Map<string, any>; err: string }> {
+  const r = await getJsonDiag(`https://lite-api.jup.ag/price/v3?ids=${addresses.join(',')}`);
+  const map = new Map<string, any>();
+  if (r.json) for (const [a, v] of Object.entries(r.json)) if (v) map.set(a, v);
+  return { map, err: r.err };
+}
+
 export async function fetchTokenReport(address: string): Promise<TokenReport> {
-  const [infoJson, poolsJson] = await Promise.all([
-    getJson(`${BASE}/networks/solana/tokens/${address}/info`),
-    getJson(`${BASE}/networks/solana/tokens/${address}/pools`),
+  const [infoR, poolsR, dex, jup] = await Promise.all([
+    getJsonDiag(`${BASE}/networks/solana/tokens/${address}/info`),
+    getJsonDiag(`${BASE}/networks/solana/tokens/${address}/pools`),
+    dexBest([address]),
+    jupPrices([address]),
   ]);
   const snap = byAddress.get(address);
-  let info = infoJson?.data?.attributes;
+  let info = infoR.json?.data?.attributes;
+  let gtErr = infoR.err || poolsR.err;
   if (!info?.name) {
-    // /info is the flakiest endpoint on device; the plain token endpoint
-    // carries identity+price, and pools below carry live liquidity/volume.
-    const tokenJson = await getJson(`${BASE}/networks/solana/tokens/${address}`);
-    info = tokenJson?.data?.attributes;
+    const tokenR = await getJsonDiag(`${BASE}/networks/solana/tokens/${address}`);
+    info = tokenR.json?.data?.attributes;
+    if (!info?.name) gtErr = tokenR.err || gtErr;
   }
-  if (!info?.name && !snap) return demoReport(address);
+  const pair = dex.map.get(address);
+  const jp: any = jup.map.get(address);
+  if (!info?.name && !pair && !jp && !snap) return { ...demoReport(address), diag: `GT ${gtErr || 'empty'} · DEX ${dex.err || 'empty'} · JUP ${jup.err || 'empty'}` };
   info = info ?? {};
-  const pools = poolsJson?.data ?? [];
+  const pools = poolsR.json?.data ?? [];
   const top = [...pools].sort((a, b) => Number(b?.attributes?.reserve_in_usd ?? 0) - Number(a?.attributes?.reserve_in_usd ?? 0))[0]?.attributes ?? {};
-  const created = top.pool_created_at ? Date.parse(top.pool_created_at) : NaN;
+  const created = top.pool_created_at ? Date.parse(top.pool_created_at) : pair?.pairCreatedAt ?? NaN;
   const top10 = info.holders?.distribution_percentage?.top_10;
+  const liveSource = info.name || pools.length ? 'CoinGecko' : pair ? 'DexScreener' : jp ? 'Jupiter' : '';
   return {
     address,
-    name: displayName(address, info.name ?? snap?.name),
-    symbol: snap?.symbol ?? info.symbol ?? '???',
-    priceUsd: num(top.token_price_usd) ?? snap?.priceUsd ?? null,
-    liquidityUsd: num(top.reserve_in_usd) ?? snap?.liquidityUsd ?? null,
-    volume24hUsd: num(top.volume_usd?.h24) ?? snap?.volume24hUsd ?? null,
+    name: displayName(address, info.name ?? pair?.baseToken?.name ?? snap?.name),
+    symbol: snap?.symbol ?? info.symbol ?? pair?.baseToken?.symbol ?? '???',
+    priceUsd: num(top.token_price_usd) ?? num(pair?.priceUsd) ?? num(jp?.usdPrice) ?? snap?.priceUsd ?? null,
+    liquidityUsd: num(top.reserve_in_usd) ?? num(pair?.liquidity?.usd) ?? num(jp?.liquidity) ?? snap?.liquidityUsd ?? null,
+    volume24hUsd: num(top.volume_usd?.h24) ?? num(pair?.volume?.h24) ?? snap?.volume24hUsd ?? null,
     mintAuthority: info.mint_authority == null ? !!snap?.mintAuthority : yes(info.mint_authority),
     freezeAuthority: info.freeze_authority == null ? !!snap?.freezeAuthority : yes(info.freeze_authority),
     top10HolderPct: num(top10) ?? snap?.top10HolderPct ?? null,
     poolAgeHours: Number.isNaN(created) ? snap?.poolAgeHours ?? null : Math.max((Date.now() - created) / 3_600_000, snap?.poolAgeHours ?? 0),
-    honeypot: yes(info.is_honeypot), demo: !info.name && !(poolsJson?.data?.length),
-    imageUrl: (typeof info.image_url === 'string' && info.image_url) ? info.image_url : snap?.imageUrl ?? null,
+    honeypot: yes(info.is_honeypot), demo: !liveSource,
+    liveSource: liveSource || undefined,
+    diag: liveSource ? undefined : `GT ${gtErr || 'empty'} · DEX ${dex.err || 'empty'} · JUP ${jup.err || 'empty'}`,
+    imageUrl: (typeof info.image_url === 'string' && info.image_url) ? info.image_url : pair?.info?.imageUrl ?? snap?.imageUrl ?? null,
   };
 }
 
-// One batched multi-token call per chunk refreshes every row live; any row
-// the API misses keeps its bundled snapshot. Never returns Unknown rows.
+// All 34 rows refresh live: CoinGecko multi primary, DexScreener +
+// Jupiter fill any row CoinGecko misses from the device. A row is only
+// snapshot when every source misses it.
 export async function fetchTokenList(): Promise<TokenListItem[]> {
+  const addresses = CURATED_TOKENS.map((t) => t.address);
+  const [dex, jup] = await Promise.all([dexBest(addresses), jupPrices(addresses)]);
   const live = new Map<string, any>();
-  for (let i = 0; i < CURATED_TOKENS.length; i += 15) {
-    const chunk = CURATED_TOKENS.slice(i, i + 15).map((t) => t.address).join(',');
-    const json = await getJson(`${BASE}/networks/solana/tokens/multi/${chunk}`);
+  for (let i = 0; i < addresses.length; i += 15) {
+    const json = await getJson(`${BASE}/networks/solana/tokens/multi/${addresses.slice(i, i + 15).join(',')}`);
     for (const row of json?.data ?? []) {
       if (row?.attributes?.address) live.set(row.attributes.address, row.attributes);
     }
   }
   return CURATED_TOKENS.map((t) => {
     const m = live.get(t.address);
-    if (!m) return { ...t, demo: true };
+    const pair = dex.map.get(t.address);
+    const jp: any = jup.map.get(t.address);
+    if (!m && !pair && !jp) return { ...t, demo: true, diag: `DEX ${dex.err || 'empty'} · JUP ${jup.err || 'empty'}` };
     return {
       ...t,
-      name: displayName(t.address, m.name ?? t.name),
-      priceUsd: num(m.price_usd) ?? t.priceUsd,
-      liquidityUsd: num(m.total_reserve_in_usd) ?? t.liquidityUsd,
-      volume24hUsd: num(m.volume_usd?.h24) ?? t.volume24hUsd,
-      imageUrl: m.image_url ?? t.imageUrl,
+      name: displayName(t.address, m?.name ?? pair?.baseToken?.name ?? t.name),
+      priceUsd: num(m?.price_usd) ?? num(pair?.priceUsd) ?? num(jp?.usdPrice) ?? t.priceUsd,
+      liquidityUsd: num(m?.total_reserve_in_usd) ?? num(pair?.liquidity?.usd) ?? num(jp?.liquidity) ?? t.liquidityUsd,
+      volume24hUsd: num(m?.volume_usd?.h24) ?? num(pair?.volume?.h24) ?? t.volume24hUsd,
+      imageUrl: m?.image_url ?? pair?.info?.imageUrl ?? t.imageUrl,
       demo: false,
+      liveSource: m ? 'CoinGecko' : pair ? 'DexScreener' : 'Jupiter',
     };
   });
 }
